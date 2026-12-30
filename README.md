@@ -23,9 +23,15 @@ SpeedCrunch, escrita em [Blood](https://blood-lang.org/) 0.0.26.
 
 ```sh
 nix develop          # ou `direnv allow`: Blood 0.0.26, clang, lld
+make hooks           # ativa .githooks (pre-commit/pre-push)
 make check           # blood check + blood test + blood lint + arquitetura
+make check-selftest  # falsifica as fitness functions em cópia descartável
+make gate            # portão obrigatório antes de commit/push/PR
 blood run calc.ui.main
 ```
+
+Antes de commit/push/PR, preencha `docs/gates/<branch>.md` a partir de
+`docs/gates/TEMPLATE.md`; o `make gate` e os hooks bloqueiam sem ele.
 
 O oráculo de `calc.number` é regenerado fora do produto:
 
@@ -38,9 +44,12 @@ uv run --no-project python pkg/number/oracle/gen_vectors.py \
 
 - `pkg/number/` (`calc.number`), `pkg/expr/` (`calc.expr`), `pkg/eval/` (`calc.eval`), `pkg/ui/` (`calc.ui`)
 - `docs/adr/` — decisões (0001 arquitetura de pacotes, 0002 motor decimal próprio, 0003 experimento Blood)
+- `docs/gates/` — template e evidência obrigatória de gate por branch
 - `docs/blood-coverage.md` — checklist de recursos do Blood exercitados
 - `docs/blood-findings.md` — diário de atrito da linguagem (BF-N)
 - `tools/check_architecture.sh` — fitness functions de fronteira, caps, FFI e legibilidade
+- `tools/check_selftest.sh` — falsificação das fitness functions
+- `tools/gate.sh` + `.githooks/` — gate de entrega (evidência, segredos, check, selftest)
 - `AGENTS.md` — contrato do agente (comandos, fronteiras, TDD, segurança, versionamento)
 
 ## Licença

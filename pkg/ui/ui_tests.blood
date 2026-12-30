@@ -1,0 +1,53 @@
+namespace calc.ui
+
+test "enter evaluates expression and appends history" {
+    let app = tui.TestApp.new<Msg>(40u16, 8u16)
+    let state = State.new()
+    let _ = app.draw { mut v => draw(mut state, mut v) }
+    let events = app.feed_bytes(b"1+2*3\r")
+    for ev in events {
+        let _ = on_key(mut state, ev)
+    }
+    let _ = app.draw { mut v => draw(mut state, mut v) }
+    assert state.entries.len() == 1
+    assert state.entries[0] == "1+2*3 = 7"
+    assert state.input.text() == ""
+    assert app.contains("1+2*3 = 7")
+}
+
+test "invalid expression shows typed error and keeps input" {
+    let app = tui.TestApp.new<Msg>(60u16, 10u16)
+    let state = State.new()
+    let _ = app.draw { mut v => draw(mut state, mut v) }
+    let events = app.feed_bytes(b"1/0\r")
+    for ev in events {
+        let _ = on_key(mut state, ev)
+    }
+    let _ = app.draw { mut v => draw(mut state, mut v) }
+    assert state.entries.len() == 0
+    assert state.error == "divisão por zero"
+    assert state.input.text() == "1/0"
+    assert app.contains("divisão por zero")
+}
+
+test "deep expression shows depth error (A-2)" {
+    let app = tui.TestApp.new<Msg>(80u16, 12u16)
+    let state = State.new()
+    let _ = app.draw { mut v => draw(mut state, mut v) }
+    let src = std.bytes.Bytes.new()
+    src.push_str("1")
+    let i: u64 = 0
+    while i < 300 {
+        src.push_str("+1")
+        i += 1
+    }
+    src.push_str("\r")
+    let events = app.feed_bytes(std.bytes.of_str(src.to_str()?))
+    for ev in events {
+        let _ = on_key(mut state, ev)
+    }
+    let _ = app.draw { mut v => draw(mut state, mut v) }
+    assert state.entries.len() == 0
+    assert state.error == "expressão muito profunda"
+    assert app.contains("expressão muito profunda")
+}

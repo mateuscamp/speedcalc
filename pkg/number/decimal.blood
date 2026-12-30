@@ -1,0 +1,348 @@
+namespace calc.number
+
+// ADR-0002: Decimal = (-1)^neg * inteiro(digits) * 10^exp.
+// digits em base 10, MSD primeiro, sem zeros nas pontas; zero = digits vazio.
+// Precisão padrão: 50 dígitos significativos, arredondamento half-even.
+// Invariantes protegidos: campos priv (RE-6) e exp sempre em [-MAX_EXP, MAX_EXP].
+
+@derive(Copy, Eq, Show) pub enum CalcError { Malformed, DivByZero, Overflow }
+
+pub const DEFAULT_PREC: u64 = 50
+pub const MAX_EXP: i64 = 100_000
+pub const MAX_DIGITS: u64 = 250
+pub const MAX_FORMAT_CHARS: i64 = 4096
+
+pub struct Decimal {
+    priv neg: bool,
+    priv digits: Vec<u8>,
+    priv exp: i64,
+}
+
+pub fn Decimal.zero() -> Decimal {
+    Decimal { neg: false, digits: Vec.new<u8>(), exp: 0 }
+}
+
+pub fn Decimal.is_zero(d: Decimal) -> bool {
+    d.digits.len() == 0
+}
+
+pub fn Decimal.is_integer(d: Decimal) -> bool {
+    d.is_zero() || d.exp >= 0
+}
+
+pub fn Decimal.is_negative(d: Decimal) -> bool {
+    d.neg
+}
+
+// |d| como inteiro exato, ou .None se não couber em `max` (max >= 0).
+pub fn Decimal.integer_abs_bounded(d: Decimal, max: i64) -> Option<i64> {
+    if max < 0 {
+        return .None
+    }
+    if d.is_zero() {
+        return .Some(0)
+    }
+    if d.exp < 0 {
+        return .None
+    }
+    let acc: i64 = 0
+    let limit_q = max / 10
+    let limit_r = max % 10
+    let i: u64 = 0
+    while i < d.digits.len() {
+        let digit = d.digits[i].to_i64()
+        if acc > limit_q || (acc == limit_q && digit > limit_r) {
+            return .None
+        }
+        acc = acc * 10 + digit
+        i += 1
+    }
+    let z: i64 = 0
+    while z < d.exp {
+        if acc > limit_q {
+            return .None
+        }
+        acc = acc * 10
+        z += 1
+    }
+    .Some(acc)
+}
+
+priv fn ensure_exp(d: Decimal) -> Decimal fails { CalcError } {
+    if d.exp > MAX_EXP || d.exp < -MAX_EXP {
+        fail .Overflow
+    }
+    d.clone()
+}
+
+priv fn strip_leading(v: Vec<u8>) -> Vec<u8> {
+    let start: u64 = 0
+    let n = v.len()
+    while start < n && v[start] == 0 {
+        start += 1
+    }
+    let out = Vec.with_capacity<u8>(n - start)
+    let i = start
+    while i < n {
+        out.push(v[i])
+        i += 1
+    }
+    out
+}
+
+pub fn Decimal.normalize(d: Decimal) -> Decimal {
+    let digits = strip_leading(d.digits)
+    let exp = d.exp
+    while digits.len() > 0 && digits[digits.len() - 1] == 0 {
+        let n = digits.len()
+        digits.truncate(n - 1)
+        exp += 1
+    }
+    if digits.len() == 0 {
+        return Decimal.zero()
+    }
+    Decimal { neg: d.neg, digits, exp }
+}
+
+// Terceiro parâmetro: o último dígito mantido decide o empate half-even.
+priv fn should_round_up(first: u8, sticky: bool, last_kept: u8) -> bool {
+    if first > 5u8 {
+        true
+    } else if first < 5u8 {
+        false
+    } else if sticky {
+        true
+    } else {
+        (last_kept % 2u8) == 1u8
+    }
+}
+
+priv fn inc_digits(prefix: Vec<u8>) -> Vec<u8> {
+    let out = prefix.clone()
+    let k = out.len()
+    let carry = true
+    while k > 0 && carry {
+        k -= 1
+        if out[k] < 9u8 {
+            out[k] = out[k] + 1
+            carry = false
+        } else {
+            out[k] = 0
+        }
+    }
+    if !carry {
+        return out
+    }
+    let nd = Vec.with_capacity<u8>(out.len() + 1)
+    nd.push(1u8)
+    let z: u64 = 0
+    while z < out.len() {
+        nd.push(0u8)
+        z += 1
+    }
+    nd
+}
+
+pub fn Decimal.round_prec(d: Decimal, prec: u64) -> Decimal fails { CalcError } {
+    let p = if prec == 0 { 1 } else { prec }
+    if d.digits.len() <= p {
+        return ensure_exp(d)?
+    }
+    let dropped = d.digits.len() - p
+    let sticky = false
+    let j = p + 1
+    while j < d.digits.len() {
+        if d.digits[j] != 0 {
+            sticky = true
+        }
+        j += 1
+    }
+    let up = should_round_up(d.digits[p], sticky, d.digits[p - 1])
+    let digits = d.digits.clone()
+    digits.truncate(p)
+    if up {
+        digits = inc_digits(digits)
+    }
+    let exp = d.exp + dropped.to_i64()
+    ensure_exp((Decimal { neg: d.neg, digits, exp }).normalize())?
+}
+
+priv struct Mantissa {
+    digits: Vec<u8>,
+    frac: i64,
+    next: u64,
+    ok: bool,
+}
+
+priv fn scan_mantissa(s: str, start: u64) -> Mantissa {
+    let n = s.len()
+    let i = start
+    let digits = Vec.new<u8>()
+    let frac: i64 = 0
+    let seen_dot = false
+    let ok = false
+    while i < n {
+        let c = s.byte(i)
+        if c >= 48u8 && c <= 57u8 {
+            digits.push(c - 48u8)
+            ok = true
+            if seen_dot {
+                frac += 1
+            }
+            i += 1
+        } else if c == 46u8 && !seen_dot {
+            seen_dot = true
+            i += 1
+        } else {
+            break
+        }
+    }
+    Mantissa { digits, frac, next: i, ok }
+}
+
+priv fn scan_exp_digits(s: str, at: u64) -> i64 fails { CalcError } {
+    if at >= s.len() {
+        fail .Malformed
+    }
+    let exp10: i64 = 0
+    let i = at
+    while i < s.len() {
+        let c = s.byte(i)
+        if c < 48u8 || c > 57u8 {
+            fail .Malformed
+        }
+        exp10 = exp10 * 10 + (c - 48u8).to_i64()
+        if exp10 > MAX_EXP {
+            fail .Overflow
+        }
+        i += 1
+    }
+    exp10
+}
+
+priv fn parse_exp(s: str, at: u64) -> i64 fails { CalcError } {
+    let n = s.len()
+    if at >= n {
+        return 0
+    }
+    let e = s.byte(at)
+    if e != 101u8 && e != 69u8 {
+        fail .Malformed
+    }
+    let i = at + 1
+    let eneg = false
+    if i < n {
+        let sg = s.byte(i)
+        if sg == 43u8 {
+            i += 1
+        } else if sg == 45u8 {
+            eneg = true
+            i += 1
+        }
+    }
+    let exp10 = scan_exp_digits(s, i)?
+    if eneg {
+        -exp10
+    } else {
+        exp10
+    }
+}
+
+pub fn Decimal.parse(s: str) -> Decimal fails { CalcError } {
+    Decimal.parse_prec(s, DEFAULT_PREC)?
+}
+
+pub fn Decimal.parse_prec(s: str, prec: u64) -> Decimal fails { CalcError } {
+    if s.len() == 0 {
+        fail .Malformed
+    }
+    let p = if prec > MAX_DIGITS { MAX_DIGITS } else { prec }
+    let neg = false
+    let start: u64 = 0
+    let b0 = s.byte(0)
+    if b0 == 43u8 {
+        start = 1
+    } else if b0 == 45u8 {
+        neg = true
+        start = 1
+    }
+    let m = scan_mantissa(s, start)
+    if !m.ok {
+        fail .Malformed
+    }
+    let exp10 = parse_exp(s, m.next)?
+    let total = exp10 - m.frac
+    if total > MAX_EXP || total < -MAX_EXP {
+        fail .Overflow
+    }
+    let d = Decimal { neg, digits: m.digits, exp: total }.normalize()
+    if d.is_zero() {
+        return Decimal.zero()
+    }
+    // round_prec valida o expoente depois de normalize (zeros à direita podem
+    // empurrar o expoente acima de MAX_EXP; RC-2).
+    d.round_prec(p)?
+}
+
+priv fn push_digit_range(mut out: std.bytes.Bytes, digits: Vec<u8>, from: u64, to: u64) {
+    let i = from
+    while i < to {
+        out.push_byte(digits[i] + 48u8)
+        i += 1
+    }
+}
+
+priv fn push_zeros(mut out: std.bytes.Bytes, count: i64) {
+    let z: i64 = 0
+    while z < count {
+        out.push_byte(48u8)
+        z += 1
+    }
+}
+
+priv fn render_small(mut out: std.bytes.Bytes, digits: Vec<u8>, zeros: i64) {
+    out.push_byte(48u8)
+    out.push_byte(46u8)
+    push_zeros(mut out, zeros)
+    push_digit_range(mut out, digits, 0, digits.len())
+}
+
+pub fn Decimal.to_str(d: Decimal) -> str {
+    let digits = d.digits
+    let n = digits.len()
+    if n == 0 {
+        return "0"
+    }
+    let out = std.bytes.Bytes.new()
+    if d.neg {
+        out.push_byte(45u8)
+    }
+    let point = n.to_i64() + d.exp
+    let plain_len = if d.exp >= 0 {
+        n.to_i64() + d.exp
+    } else if point > 0 {
+        n.to_i64() + 1
+    } else {
+        2 + (-point) + n.to_i64()
+    }
+    if plain_len > MAX_FORMAT_CHARS {
+        out.push_byte(digits[0] + 48u8)
+        if n > 1 {
+            out.push_byte(46u8)
+            push_digit_range(mut out, digits, 1, n)
+        }
+        out.push_byte(101u8)
+        out.push_i64(point - 1)
+    } else if d.exp >= 0 {
+        push_digit_range(mut out, digits, 0, n)
+        push_zeros(mut out, d.exp)
+    } else if point > 0 {
+        let pi = point.to_u64()
+        push_digit_range(mut out, digits, 0, pi)
+        out.push_byte(46u8)
+        push_digit_range(mut out, digits, pi, n)
+    } else {
+        render_small(mut out, digits, -point)
+    }
+    out.to_str() ?? "0"
+}

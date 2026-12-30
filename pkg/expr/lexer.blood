@@ -1,0 +1,165 @@
+namespace calc.expr
+
+// Léxico da linguagem de expressão (ADR-0003): tokens guardam o intervalo no
+// texto de origem; o parser só clona o trecho ao montar o AST.
+
+@derive(Copy, Eq, Show) priv enum TokenKind {
+    Number,
+    Ident,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Percent,
+    Caret,
+    LParen,
+    RParen,
+    Comma,
+    End,
+}
+
+@derive(Copy) priv struct Token {
+    kind: TokenKind,
+    start: u64,
+    end: u64,
+    at: u64,
+}
+
+pub const MAX_INPUT_BYTES: u64 = 8192
+pub const MAX_TOKENS: u64 = 4096
+
+@derive(Copy, Eq, Show) pub enum ParseErrorKind {
+    Empty,
+    InputTooLong,
+    TooManyTokens,
+    NestingTooDeep,
+    InvalidCharacter,
+    InvalidNumber,
+    UnexpectedToken,
+    UnexpectedEnd,
+}
+
+@derive(Copy, Eq, Show) pub struct ParseError {
+    pub at: u64,
+    pub kind: ParseErrorKind,
+}
+
+priv fn is_digit(c: u8) -> bool {
+    c >= 48u8 && c <= 57u8
+}
+
+priv fn is_ident_start(c: u8) -> bool {
+    (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8
+}
+
+priv fn is_ident_cont(c: u8) -> bool {
+    is_ident_start(c) || is_digit(c)
+}
+
+priv fn is_space(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8
+}
+
+priv fn scan_exponent(src: str, at: u64) -> u64 fails { ParseError } {
+    let i = at
+    if i < src.len() {
+        let c = src.byte(i)
+        if c == 43u8 || c == 45u8 {
+            i += 1
+        }
+    }
+    if i >= src.len() || !is_digit(src.byte(i)) {
+        fail ParseError { at, kind: .InvalidNumber }
+    }
+    while i < src.len() && is_digit(src.byte(i)) {
+        i += 1
+    }
+    i
+}
+
+priv fn scan_number(src: str, start: u64) -> u64 fails { ParseError } {
+    let i = start
+    while i < src.len() && is_digit(src.byte(i)) {
+        i += 1
+    }
+    if i < src.len() && src.byte(i) == 46u8 {
+        i += 1
+        if i >= src.len() || !is_digit(src.byte(i)) {
+            fail ParseError { at: i, kind: .InvalidNumber }
+        }
+        while i < src.len() && is_digit(src.byte(i)) {
+            i += 1
+        }
+    }
+    if i < src.len() {
+        let c = src.byte(i)
+        if c == 101u8 || c == 69u8 {
+            i = scan_exponent(src, i + 1)?
+        }
+    }
+    i
+}
+
+priv fn scan_ident(src: str, start: u64) -> u64 {
+    let i = start
+    while i < src.len() && is_ident_cont(src.byte(i)) {
+        i += 1
+    }
+    i
+}
+
+priv fn single(kind: TokenKind, at: u64) -> Token {
+    Token { kind, start: at, end: at, at }
+}
+
+priv fn check_token_budget(out: Vec<Token>, at: u64) -> () fails { ParseError } {
+    if out.len() >= MAX_TOKENS {
+        fail ParseError { at, kind: .TooManyTokens }
+    }
+}
+
+priv fn op_token(c: u8, at: u64) -> Token fails { ParseError } {
+    let kind = match c {
+        43u8 => TokenKind.Plus,
+        45u8 => TokenKind.Minus,
+        42u8 => TokenKind.Star,
+        47u8 => TokenKind.Slash,
+        37u8 => TokenKind.Percent,
+        94u8 => TokenKind.Caret,
+        40u8 => TokenKind.LParen,
+        41u8 => TokenKind.RParen,
+        44u8 => TokenKind.Comma,
+        _ => fail ParseError { at, kind: .InvalidCharacter },
+    }
+    single(kind, at)
+}
+
+priv fn tokenize(src: str) -> Vec<Token> fails { ParseError } {
+    if src.len() > MAX_INPUT_BYTES {
+        fail ParseError { at: MAX_INPUT_BYTES, kind: .InputTooLong }
+    }
+    let out = Vec.new<Token>()
+    let i: u64 = 0
+    while i < src.len() {
+        let c = src.byte(i)
+        if is_space(c) {
+            i += 1
+        } else if is_digit(c) {
+            check_token_budget(out, i)?
+            let end = scan_number(src, i)?
+            out.push(Token { kind: .Number, start: i, end, at: i })
+            i = end
+        } else if is_ident_start(c) {
+            check_token_budget(out, i)?
+            let end = scan_ident(src, i)
+            out.push(Token { kind: .Ident, start: i, end, at: i })
+            i = end
+        } else {
+            check_token_budget(out, i)?
+            out.push(op_token(c, i)?)
+            i += 1
+        }
+    }
+    out.push(single(.End, src.len()))
+    out
+}

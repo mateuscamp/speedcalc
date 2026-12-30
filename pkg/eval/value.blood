@@ -1,0 +1,16 @@
+namespace calc.eval
+
+// ADR-0003: Value encapsula o resultado da avaliação; hoje só número decimal.
+// Unidades entram depois dentro de Value sem mudar o contrato do avaliador.
+
+pub struct Value {
+    pub num: calc.number.Decimal,
+}
+
+pub fn Value.from_str(s: str) -> Value fails { calc.number.CalcError } {
+    Value { num: calc.number.Decimal.parse(s)? }
+}
+
+pub fn Value.to_str(v: Value) -> str {
+    v.num.to_str()
+}

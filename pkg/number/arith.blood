@@ -1,0 +1,294 @@
+namespace calc.number
+
+// Aritmética decimal de calc.number (ADR-0002): + - * / com arredondamento
+// half-even na precisão pedida. Magnitudes em Vec<u8> base 10, MSD primeiro.
+
+priv fn pad_right(v: Vec<u8>, n: u64) -> Vec<u8> {
+    let out = v.clone()
+    let i: u64 = 0
+    while i < n {
+        out.push(0u8)
+        i += 1
+    }
+    out
+}
+
+priv fn cmp_mag(a: Vec<u8>, b: Vec<u8>) -> i64 {
+    let la = a.len()
+    let lb = b.len()
+    if la != lb {
+        return if la < lb { -1 } else { 1 }
+    }
+    let i: u64 = 0
+    while i < la {
+        if a[i] != b[i] {
+            return if a[i] < b[i] { -1 } else { 1 }
+        }
+        i += 1
+    }
+    0
+}
+
+priv fn add_digits(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let la = a.len()
+    let lb = b.len()
+    let n = std.num.max(la, lb)
+    let out = Vec.filled<u8>(n + 1, 0u8)
+    let carry: u32 = 0
+    let i: u64 = 0
+    while i < n {
+        let da: u32 = if i < la { a[la - 1 - i].to_u32() } else { 0u32 }
+        let db: u32 = if i < lb { b[lb - 1 - i].to_u32() } else { 0u32 }
+        let sum = da + db + carry
+        out[n - i] = (sum % 10u32).to_u8()
+        carry = sum / 10u32
+        i += 1
+    }
+    out[0] = carry.to_u8()
+    out
+}
+
+// a >= b em magnitude, sem zeros à esquerda.
+priv fn sub_digits(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let la = a.len()
+    let lb = b.len()
+    let out = Vec.filled<u8>(la, 0u8)
+    let borrow: i32 = 0
+    let i: u64 = 0
+    while i < la {
+        let da: i32 = a[la - 1 - i].to_i32()
+        let db: i32 = if i < lb { b[lb - 1 - i].to_i32() } else { 0i32 }
+        let v = da - db - borrow
+        if v < 0 {
+            v += 10
+            borrow = 1
+        } else {
+            borrow = 0
+        }
+        out[la - 1 - i] = v.to_u8()
+        i += 1
+    }
+    out
+}
+
+pub fn Decimal.negated(d: Decimal) -> Decimal {
+    if d.is_zero() {
+        return Decimal.zero()
+    }
+    Decimal { neg: !d.neg, digits: d.digits.clone(), exp: d.exp }
+}
+
+pub fn Decimal.add(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
+    add_prec(a, b, DEFAULT_PREC)?
+}
+
+pub fn Decimal.sub(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
+    add_prec(a, b.negated(), DEFAULT_PREC)?
+}
+
+priv fn add_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal fails { CalcError } {
+    if a.is_zero() {
+        return b.round_prec(prec)?
+    }
+    if b.is_zero() {
+        return a.round_prec(prec)?
+    }
+    let e = std.num.min(a.exp, b.exp)
+    let da = pad_right(a.digits, (a.exp - e).to_u64())
+    let db = pad_right(b.digits, (b.exp - e).to_u64())
+    if a.neg == b.neg {
+        let out = add_digits(da, db)
+        return (Decimal { neg: a.neg, digits: out, exp: e }).normalize().round_prec(prec)?
+    }
+    let c = cmp_mag(da, db)
+    if c == 0 {
+        return Decimal.zero()
+    }
+    if c > 0 {
+        let out = sub_digits(da, db)
+        return (Decimal { neg: a.neg, digits: out, exp: e }).normalize().round_prec(prec)?
+    }
+    let out = sub_digits(db, da)
+    (Decimal { neg: b.neg, digits: out, exp: e }).normalize().round_prec(prec)?
+}
+
+priv fn mul_digits(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let la = a.len()
+    let lb = b.len()
+    let acc = Vec.filled<u32>(la + lb, 0u32)
+    let i: u64 = 0
+    while i < la {
+        let da = a[la - 1 - i].to_u32()
+        let j: u64 = 0
+        while j < lb {
+            let db = b[lb - 1 - j].to_u32()
+            let idx = i + j
+            acc[idx] = acc[idx] + da * db
+            j += 1
+        }
+        i += 1
+    }
+    let lsd = carry_base10(acc)
+    let digits = Vec.with_capacity<u8>(lsd.len())
+    let r = lsd.len()
+    while r > 0 {
+        r -= 1
+        digits.push(lsd[r])
+    }
+    digits
+}
+
+priv fn carry_base10(acc: Vec<u32>) -> Vec<u8> {
+    let lsd = Vec.new<u8>()
+    let carry: u32 = 0
+    let k: u64 = 0
+    while k < acc.len() {
+        let v = acc[k] + carry
+        lsd.push((v % 10u32).to_u8())
+        carry = v / 10u32
+        k += 1
+    }
+    while carry > 0u32 {
+        lsd.push((carry % 10u32).to_u8())
+        carry = carry / 10u32
+    }
+    lsd
+}
+
+pub fn Decimal.mul(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
+    mul_prec(a, b, DEFAULT_PREC)?
+}
+
+priv fn mul_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal fails { CalcError } {
+    if a.is_zero() || b.is_zero() {
+        return Decimal.zero()
+    }
+    let digits = mul_digits(a.digits, b.digits)
+    let exp = a.exp + b.exp
+    (Decimal { neg: a.neg != b.neg, digits, exp }).normalize().round_prec(prec)?
+}
+
+priv fn append_digit(rem: Vec<u8>, next: u8) -> Vec<u8> {
+    if rem.len() == 0 && next == 0u8 {
+        return Vec.new<u8>()
+    }
+    let v = rem.clone()
+    v.push(next)
+    v
+}
+
+// Um dígito do quociente: (resto, dígito 0..9).
+priv fn div_step(rem: Vec<u8>, bdig: Vec<u8>, next: u8) -> (Vec<u8>, u8) {
+    let r = append_digit(rem, next)
+    let qd: u8 = 0
+    while cmp_mag(r, bdig) >= 0 {
+        r = strip_leading(sub_digits(r, bdig))
+        qd += 1
+    }
+    (r, qd)
+}
+
+priv fn mod_digits(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let rem = Vec.new<u8>()
+    let i: u64 = 0
+    while i < a.len() {
+        let step = div_step(rem, b, a[i])
+        rem = step.0
+        i += 1
+    }
+    rem
+}
+
+// Resto exato com sinal do dividendo (truncamento em direção ao zero):
+// alinha os expoentes e faz o resto inteiro dos dígitos; sem arredondar.
+pub fn Decimal.rem(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
+    if b.is_zero() {
+        fail .DivByZero
+    }
+    if a.is_zero() {
+        return Decimal.zero()
+    }
+    let e = std.num.min(a.exp, b.exp)
+    let da = pad_right(a.digits, (a.exp - e).to_u64())
+    let db = pad_right(b.digits, (b.exp - e).to_u64())
+    let rdigits = mod_digits(da, db)
+    if rdigits.len() == 0 {
+        return Decimal.zero()
+    }
+    ensure_exp((Decimal { neg: a.neg, digits: rdigits, exp: e }).normalize())?
+}
+
+priv fn long_divide(a: Decimal, bdig: Vec<u8>, p: u64) -> (Vec<u8>, u64, bool) {
+    let la = a.digits.len()
+    let rem = Vec.new<u8>()
+    let out = Vec.new<u8>()
+    let ai: u64 = 0
+    let started = false
+    let gen: u64 = 0
+    let k0: u64 = 0
+    let brought: u64 = 0
+    loop {
+        if started && ai >= la && rem.len() == 0 {
+            break
+        }
+        if gen == p + 1 {
+            break
+        }
+        let next: u8 = if ai < la {
+            let v = a.digits[ai]
+            ai += 1
+            v
+        } else {
+            0u8
+        }
+        brought += 1
+        let step = div_step(rem, bdig, next)
+        rem = step.0
+        let qd = step.1
+        if !started {
+            if qd == 0u8 {
+                continue
+            }
+            started = true
+            k0 = brought
+        }
+        out.push(qd)
+        gen += 1
+    }
+    (out, k0, rem.len() > 0)
+}
+
+pub fn Decimal.div(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
+    div_prec(a, b, DEFAULT_PREC)?
+}
+
+priv fn div_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal fails { CalcError } {
+    if b.is_zero() {
+        fail .DivByZero
+    }
+    if a.is_zero() {
+        return Decimal.zero()
+    }
+    let p = if prec == 0 { 1 } else { prec }
+    let bdig = strip_leading(b.digits)
+    let res = long_divide(a, bdig, p)
+    let out = res.0
+    let k0 = res.1
+    let sticky = res.2
+    if out.len() == 0 {
+        return Decimal.zero()
+    }
+    let l = out.len()
+    let base_exp = a.digits.len().to_i64() - k0.to_i64() - l.to_i64() + 1 + a.exp - b.exp
+    let neg = a.neg != b.neg
+    if l <= p {
+        return ensure_exp((Decimal { neg, digits: out, exp: base_exp }).normalize())?
+    }
+    let up = should_round_up(out[p], sticky, out[p - 1])
+    let digits = out
+    digits.truncate(p)
+    if up {
+        digits = inc_digits(digits)
+    }
+    ensure_exp((Decimal { neg, digits, exp: base_exp + 1 }).normalize())?
+}

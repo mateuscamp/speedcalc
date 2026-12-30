@@ -7,10 +7,35 @@ calculadora como carga real — não é paridade de produto com o SpeedCrunch
 Arquitetura: monólito modular em pacotes Blood · Quantum: 1 binário nativo,
 dono dos arquivos de sessão/config do usuário. ADRs em `docs/adr/`.
 
+## Gate de entrega (obrigatório; pedido de commit/PR não pula)
+
+Antes de qualquer `git commit`, `git push` ou PR:
+
+1. `docs/gates/<branch-com-barras-como-hifen>.md` copiado de
+   `docs/gates/TEMPLATE.md`, **no índice** (`git add`), com as 7 seções
+   preenchidas e sem marcador de template (`PREENCHER`/`TODO`/`TBD`/`{{...}}`).
+2. `make gate` verde: confere evidência + `tools/check_secrets.sh` +
+   `make check` + `tools/check_selftest.sh` (falsificação das fitness
+   functions). Hooks `pre-commit` e `pre-push` em `.githooks/` rodam o mesmo
+   gate; ative com `make hooks` (o `.envrc` também configura).
+3. `revisao-de-codigo` e `revisao-engenharia` em contexto separado no diff da
+   fatia; achados `RC-*`/`RE-*` abertos entram na evidência e no PR.
+4. `code-audit` do diff com alegações e verificações (vermelho de regressão em
+   cópia descartável). Não rodou? O PR fica **draft** e a evidência diz isso.
+
+Se o usuário pedir commit/PR e o gate não passou: **pare antes**, liste o que
+falta e não execute o commit/PR. O gate não julga a honestidade do texto; a
+revisão humana do PR julga.
+
 ## Comandos
 
 - Setup: `nix develop` (ou `direnv allow`; flake do projeto com Blood 0.0.26
-  pinada). Toolchain pinada; trocar de versão exige ADR.
+  pinada) e `make hooks` (`.githooks`). Toolchain pinada; trocar de versão
+  exige ADR.
+- Antes de commit/push/PR: `make gate` (é o portão; não existe commit sem ele).
+- Fitness functions: `make check-selftest` — injeta violações em cópia
+  descartável e exige que `check_architecture.sh` reprove.
+- Segredos/ambiente: `make secrets` — varre o índice rastreado.
 - Antes de inventar sintaxe: `blood guide`, `blood guide std`, `blood guide list`.
 - Testes: `blood test` — headless, sem setup manual, sem credencial.
 - Checagem completa: `make check` = `blood check && blood test && blood lint`
@@ -34,8 +59,9 @@ editar Blood: `blood check` e `blood test` (ambos sincronizam do disco).
 - Se um segredo entrar em commit, trate como vazado: remova do histórico,
   rotacione a credencial e registre no PR; não basta apagar no commit seguinte.
 - Antes de cada commit: `git status --short` e `git diff --cached` revisados,
-  `make check` verde e nenhum gerado/local (`.direnv/`, `.blood/`, `result`,
-  `session.json`) no índice.
+  `make gate` verde (inclui `make check` e a evidência em `docs/gates/`) e
+  nenhum gerado/local (`.direnv/`, `.blood/`, `result`, `session.json`) no
+  índice.
 - Commits em Conventional Commits (`feat:`, `fix:`, `docs:`, `refactor:`,
   `test:`, `chore:`); PR descreve o que foi verificado e cita achados `BF-N`/
   `RE-N`/`RC-N` em aberto.
@@ -137,7 +163,8 @@ editar Blood: `blood check` e `blood test` (ambos sincronizam do disco).
 ## Revisão antes do PR
 
 - Todo diff: `code-audit` em modo auditoria, conferindo o vermelho dos testes
-  novos em cópia descartável.
+  novos em cópia descartável. Resultado registrado em `docs/gates/<branch>.md`
+  e no PR; sem isso o PR é draft (ver Gate de entrega).
 - Diff que toca `pkg/number`, fronteira de ADR ou persistência: antes,
   `revisao-de-codigo` no nível da sessão (nunca abaixo de high) e
   `revisao-engenharia`; achados plausíveis vão à auditoria com evidência.
