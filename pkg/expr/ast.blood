@@ -1,0 +1,15 @@
+namespace calc.expr
+
+// AST da linguagem de expressão da v1 (ADR-0003).
+// Literal numérico guarda o texto cru; calc.eval entrega o texto a calc.number.
+
+@derive(Copy, Eq, Show) pub enum BinOp { Add, Sub, Mul, Div, Rem, Pow }
+@derive(Copy, Eq, Show) pub enum UnaryOp { Neg, Pos }
+
+@derive(Eq, Show) pub enum Ast {
+    Number { text: str },
+    Variable { name: str },
+    Unary { op: UnaryOp, inner: Ast },
+    Binary { op: BinOp, left: Ast, right: Ast },
+    Call { name: str, args: Vec<Ast> },
+}

@@ -1,0 +1,135 @@
+namespace calc.number
+
+test "zero is canonical" {
+    let a = Decimal.parse("0.000")?
+    assert a.is_zero()
+    assert a.to_str() == "0"
+    assert Decimal.parse("-0")?.to_str() == "0"
+    assert Decimal.parse("0e10")?.to_str() == "0"
+}
+
+test "division by zero fails with DivByZero" {
+    let a = Decimal.parse("1")?
+    let r = try { a.div(Decimal.zero())? }
+    assert r.is_err()
+    match r {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.DivByZero,
+    }
+}
+
+test "malformed input fails with Malformed" {
+    let r1 = try { Decimal.parse("")? }
+    let r2 = try { Decimal.parse("1.2.3")? }
+    let r3 = try { Decimal.parse("1e")? }
+    let r4 = try { Decimal.parse("abc")? }
+    let r5 = try { Decimal.parse(".")? }
+    assert is_malformed(r1)
+    assert is_malformed(r2)
+    assert is_malformed(r3)
+    assert is_malformed(r4)
+    assert is_malformed(r5)
+}
+
+test "overflowing exponent fails with Overflow" {
+    let r = try { Decimal.parse("1e100001")? }
+    match r {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Overflow,
+    }
+}
+
+priv fn is_malformed(r: Result<Decimal, CalcError>) -> bool {
+    match r {
+        .Ok(_) => false,
+        .Err(e) => e == CalcError.Malformed,
+    }
+}
+
+test "oracle: parse rounds to 50 digits" {
+    let cases = oracle_cases()
+    let checked: u64 = 0
+    let i: u64 = 0
+    while i < cases.len() {
+        let c = cases[i]
+        if c.op == "parse" {
+            let got = Decimal.parse(c.a)?.to_str()
+            assert got == c.want
+            checked += 1
+        }
+        i += 1
+    }
+    assert checked > 0
+}
+
+test "oracle: add rounds half-even to 50 digits" {
+    let cases = oracle_cases()
+    let checked: u64 = 0
+    let i: u64 = 0
+    while i < cases.len() {
+        let c = cases[i]
+        if c.op == "add" {
+            let a = Decimal.parse(c.a)?
+            let b = Decimal.parse(c.b)?
+            let got = a.add(b).to_str()
+            assert got == c.want
+            checked += 1
+        }
+        i += 1
+    }
+    assert checked > 0
+}
+
+test "oracle: div rounds half-even to 50 digits" {
+    let cases = oracle_cases()
+    let checked: u64 = 0
+    let i: u64 = 0
+    while i < cases.len() {
+        let c = cases[i]
+        if c.op == "div" {
+            let a = Decimal.parse(c.a)?
+            let b = Decimal.parse(c.b)?
+            let got = a.div(b)?.to_str()
+            assert got == c.want
+            checked += 1
+        }
+        i += 1
+    }
+    assert checked > 0
+}
+
+test "oracle: mul rounds half-even to 50 digits" {
+    let cases = oracle_cases()
+    let checked: u64 = 0
+    let i: u64 = 0
+    while i < cases.len() {
+        let c = cases[i]
+        if c.op == "mul" {
+            let a = Decimal.parse(c.a)?
+            let b = Decimal.parse(c.b)?
+            let got = a.mul(b).to_str()
+            assert got == c.want
+            checked += 1
+        }
+        i += 1
+    }
+    assert checked > 0
+}
+
+test "oracle: sub rounds half-even to 50 digits" {
+    let cases = oracle_cases()
+    let checked: u64 = 0
+    let i: u64 = 0
+    while i < cases.len() {
+        let c = cases[i]
+        if c.op == "sub" {
+            let a = Decimal.parse(c.a)?
+            let b = Decimal.parse(c.b)?
+            let got = a.sub(b).to_str()
+            assert got == c.want
+            checked += 1
+        }
+        i += 1
+    }
+    assert checked > 0
+}

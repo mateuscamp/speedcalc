@@ -1,0 +1,56 @@
+namespace calc.eval
+
+test "evaluates precedence with decimal arithmetic" {
+    let v = evaluate("1+2*3")?
+    assert v.to_str() == "7"
+}
+
+test "remainder follows the sign of the dividend" {
+    assert evaluate("7 % 3")?.to_str() == "1"
+    assert evaluate("-7 % 3")?.to_str() == "-1"
+    assert evaluate("7 % -3")?.to_str() == "1"
+    assert evaluate("7.5 % 2")?.to_str() == "1.5"
+    assert evaluate("10.5 % 0.5")?.to_str() == "0"
+    assert evaluate("1000000000000000000000000000001 % 7")?.to_str() == "2"
+}
+
+test "power with integer exponent" {
+    assert evaluate("2^10")?.to_str() == "1024"
+    assert evaluate("-2^2")?.to_str() == "-4"
+    assert evaluate("(-2)^2")?.to_str() == "4"
+    assert evaluate("2^-3")?.to_str() == "0.125"
+    assert evaluate("2^3^2")?.to_str() == "512"
+    assert evaluate("0^0")?.to_str() == "1"
+}
+
+test "evaluation errors are typed" {
+    assert eval_error("1/0") == .Some(Error.DivByZero)
+    assert eval_error("1 % 0") == .Some(Error.DivByZero)
+    assert eval_error("2^0.5") == .Some(Error.ExponentNotInteger)
+    assert eval_error("2^100001") == .Some(Error.Overflow)
+    assert eval_error("1+") == .Some(Error.Parse { at: 2, kind: calc.expr.ParseErrorKind.UnexpectedEnd })
+    assert eval_error("1e999999") == .Some(Error.Overflow)
+}
+
+priv fn eval_error(source: str) -> Option<Error> {
+    let r = try { evaluate(source)? }
+    match r {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e),
+    }
+}
+
+test "evaluates variables from environment" {
+    let env = Environment.new()
+    env.define("x", Value.from_str("1.5")?)
+    assert evaluate_in("x*2", env)?.to_str() == "3"
+}
+
+test "unknown variable is a typed error" {
+    let env = Environment.new()
+    let r = try { evaluate_in("x + 1", env)? }
+    match r {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == Error.UnknownVariable { name: "x" },
+    }
+}

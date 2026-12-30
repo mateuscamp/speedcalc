@@ -1,0 +1,172 @@
+namespace calc.eval
+
+// Avaliador da v1 (ADR-0003): percorre o AST de calc.expr sobre o Decimal de
+// calc.number. Erros de parse e de número viram Error tipado.
+
+@derive(Eq, Show) pub enum Error {
+    Parse { at: u64, kind: calc.expr.ParseErrorKind },
+    MalformedNumber,
+    DivByZero,
+    Overflow,
+    UnknownVariable { name: str },
+    ExponentNotInteger,
+    Unsupported,
+}
+
+pub struct Environment {
+    vars: Map<str, Value>,
+}
+
+pub fn Environment.new() -> Environment {
+    Environment { vars: Map.new<str, Value>() }
+}
+
+pub fn Environment.define(mut e: Environment, name: str, value: Value) {
+    e.vars.insert(name.clone(), value.clone())
+}
+
+pub fn Environment.lookup(e: Environment, name: str) -> Option<Value> {
+    e.vars.get_cloned(name)
+}
+
+pub fn evaluate_in(source: str, env: Environment) -> Value fails { Error } {
+    let parsed = try { calc.expr.parse(source)? }
+    let ast = match parsed {
+        .Ok(a) => a,
+        .Err(e) => fail Error.Parse { at: e.at, kind: e.kind },
+    }
+    eval_ast(ast, env)?
+}
+
+priv fn map_calc_error(e: calc.number.CalcError) -> Error {
+    match e {
+        .Malformed => Error.MalformedNumber,
+        .DivByZero => Error.DivByZero,
+        .Overflow => Error.Overflow,
+    }
+}
+
+priv fn number_of(text: str) -> calc.number.Decimal fails { Error } {
+    let parsed = try { calc.number.Decimal.parse(text)? }
+    match parsed {
+        .Ok(d) => d,
+        .Err(e) => fail map_calc_error(e),
+    }
+}
+
+priv fn divide(a: calc.number.Decimal, b: calc.number.Decimal) -> calc.number.Decimal fails { Error } {
+    let res = try { a.div(b)? }
+    match res {
+        .Ok(d) => d,
+        .Err(e) => fail map_calc_error(e),
+    }
+}
+
+priv fn remainder(a: calc.number.Decimal, b: calc.number.Decimal) -> calc.number.Decimal fails { Error } {
+    let res = try { a.rem(b)? }
+    match res {
+        .Ok(d) => d,
+        .Err(e) => fail map_calc_error(e),
+    }
+}
+
+const MAX_INT_EXP: i64 = 100_000
+
+priv fn integer_exponent(e: calc.number.Decimal) -> i64 fails { Error } {
+    if e.is_zero() {
+        return 0
+    }
+    if e.exp < 0 {
+        fail Error.ExponentNotInteger
+    }
+    let acc: i64 = 0
+    let i: u64 = 0
+    while i < e.digits.len() {
+        if acc > 10_000 {
+            fail Error.Overflow
+        }
+        acc = acc * 10 + e.digits[i].to_i64()
+        if acc > MAX_INT_EXP {
+            fail Error.Overflow
+        }
+        i += 1
+    }
+    let z: i64 = 0
+    while z < e.exp {
+        if acc > 10_000 {
+            fail Error.Overflow
+        }
+        acc = acc * 10
+        z += 1
+    }
+    if e.neg {
+        -acc
+    } else {
+        acc
+    }
+}
+
+priv fn power(base: calc.number.Decimal, exp: calc.number.Decimal) -> calc.number.Decimal fails { Error } {
+    let n = integer_exponent(exp)?
+    if n == 0 {
+        return number_of("1")?
+    }
+    let negative = n < 0
+    let mag: u64 = if negative { (-n).to_u64() } else { n.to_u64() }
+    let result = number_of("1")?
+    let b = base.clone()
+    let k = mag
+    while k > 0 {
+        if k % 2 == 1 {
+            result = result.mul(b)
+        }
+        k = k / 2
+        if k > 0 {
+            b = b.mul(b)
+        }
+    }
+    if negative {
+        divide(number_of("1")?, result)?
+    } else {
+        result
+    }
+}
+
+priv fn apply_binary(op: calc.expr.BinOp, a: calc.number.Decimal, b: calc.number.Decimal) -> Value fails { Error } {
+    let d = match op {
+        .Add => a.add(b),
+        .Sub => a.sub(b),
+        .Mul => a.mul(b),
+        .Div => divide(a, b)?,
+        .Rem => remainder(a, b)?,
+        .Pow => power(a, b)?,
+    }
+    Value { num: d }
+}
+
+priv fn eval_ast(ast: calc.expr.Ast, env: Environment) -> Value fails { Error } {
+    match ast {
+        .Number { text } => Value { num: number_of(text)? },
+        .Unary { op, inner } => {
+            let v = eval_ast(inner, env)?
+            match op {
+                .Neg => Value { num: v.num.negated() },
+                .Pos => v,
+            }
+        }
+        .Binary { op, left, right } => {
+            let a = eval_ast(left, env)?
+            let b = eval_ast(right, env)?
+            apply_binary(op, a.num, b.num)?
+        }
+        .Variable { name } => match env.lookup(name) {
+            .Some(v) => v,
+            .None => fail Error.UnknownVariable { name: name.clone() },
+        },
+        .Call { name: _, args: _ } => fail Error.Unsupported,
+    }
+}
+
+pub fn evaluate(source: str) -> Value fails { Error } {
+    evaluate_in(source, Environment.new())?
+}

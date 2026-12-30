@@ -1,0 +1,160 @@
+namespace calc.expr
+
+// Parser descendente recursivo da v1 (ADR-0003):
+//   additive       := multiplicative (('+' | '-') multiplicative)*
+//   multiplicative := unary (('*' | '/' | '%') unary)*
+//   unary          := ('+' | '-') unary | power
+//   power          := primary ('^' unary)?
+//   primary        := number | '(' additive ')'
+
+priv struct Parser {
+    tokens: Vec<Token>,
+    pos: u64,
+}
+
+priv fn Parser.peek(p: Parser) -> Token {
+    p.tokens[p.pos]
+}
+
+priv fn Parser.bump(mut p: Parser) -> Token {
+    let t = p.tokens[p.pos]
+    p.pos += 1
+    t
+}
+
+priv fn parse_call_args(src: str, mut p: Parser) -> Vec<Ast> fails { ParseError } {
+    let args = Vec.new<Ast>()
+    if p.peek().kind == .RParen {
+        let _ = p.bump()
+        return args
+    }
+    loop {
+        let arg = parse_additive(src, mut p)?
+        args.push(arg)
+        let t = p.peek()
+        if t.kind == .Comma {
+            let _ = p.bump()
+            continue
+        }
+        if t.kind == .RParen {
+            let _ = p.bump()
+            return args
+        }
+        if t.kind == .End {
+            fail ParseError { at: t.at, kind: .UnexpectedEnd }
+        }
+        fail ParseError { at: t.at, kind: .UnexpectedToken }
+    }
+}
+
+priv fn parse_primary(src: str, mut p: Parser) -> Ast fails { ParseError } {
+    let t = p.peek()
+    if t.kind == .Number {
+        let _ = p.bump()
+        return Ast.Number { text: src[t.start..t.end].clone() }
+    }
+    if t.kind == .Ident {
+        let _ = p.bump()
+        let name = src[t.start..t.end].clone()
+        if p.peek().kind == .LParen {
+            let _ = p.bump()
+            let args = parse_call_args(src, mut p)?
+            return Ast.Call { name, args }
+        }
+        return Ast.Variable { name }
+    }
+    if t.kind == .LParen {
+        let _ = p.bump()
+        let inner = parse_additive(src, mut p)?
+        let close = p.peek()
+        if close.kind == .End {
+            fail ParseError { at: close.at, kind: .UnexpectedEnd }
+        }
+        if close.kind != .RParen {
+            fail ParseError { at: close.at, kind: .UnexpectedToken }
+        }
+        let _ = p.bump()
+        return inner
+    }
+    if t.kind == .End {
+        fail ParseError { at: t.at, kind: .UnexpectedEnd }
+    }
+    fail ParseError { at: t.at, kind: .UnexpectedToken }
+}
+
+priv fn parse_power(src: str, mut p: Parser) -> Ast fails { ParseError } {
+    let base = parse_primary(src, mut p)?
+    let t = p.peek()
+    if t.kind == .Caret {
+        let _ = p.bump()
+        let exponent = parse_unary(src, mut p)?
+        return Ast.Binary { op: BinOp.Pow, left: base, right: exponent }
+    }
+    base
+}
+
+priv fn parse_unary(src: str, mut p: Parser) -> Ast fails { ParseError } {
+    let t = p.peek()
+    if t.kind == .Minus {
+        let _ = p.bump()
+        let inner = parse_unary(src, mut p)?
+        return Ast.Unary { op: UnaryOp.Neg, inner }
+    }
+    if t.kind == .Plus {
+        let _ = p.bump()
+        let inner = parse_unary(src, mut p)?
+        return Ast.Unary { op: UnaryOp.Pos, inner }
+    }
+    parse_power(src, mut p)?
+}
+
+priv fn parse_multiplicative(src: str, mut p: Parser) -> Ast fails { ParseError } {
+    let acc = parse_unary(src, mut p)?
+    loop {
+        let t = p.peek()
+        let op = if t.kind == .Star {
+            BinOp.Mul
+        } else if t.kind == .Slash {
+            BinOp.Div
+        } else if t.kind == .Percent {
+            BinOp.Rem
+        } else {
+            break acc
+        }
+        let _ = p.bump()
+        let right = parse_unary(src, mut p)?
+        acc = Ast.Binary { op, left: acc, right }
+    }
+}
+
+priv fn parse_additive(src: str, mut p: Parser) -> Ast fails { ParseError } {
+    let acc = parse_multiplicative(src, mut p)?
+    loop {
+        let t = p.peek()
+        let op = if t.kind == .Plus {
+            BinOp.Add
+        } else if t.kind == .Minus {
+            BinOp.Sub
+        } else {
+            break acc
+        }
+        let _ = p.bump()
+        let right = parse_multiplicative(src, mut p)?
+        acc = Ast.Binary { op, left: acc, right }
+    }
+}
+
+pub fn parse(source: str) -> Ast fails { ParseError } {
+    let tokens = tokenize(source)?
+    let p = Parser { tokens, pos: 0 }
+    let first = p.peek()
+    if first.kind == .End {
+        fail ParseError { at: first.at, kind: .Empty }
+    }
+    let ast = parse_additive(source, mut p)?
+    let t = p.peek()
+    if t.kind != .End {
+        fail ParseError { at: t.at, kind: .UnexpectedToken }
+    }
+    ast
+}

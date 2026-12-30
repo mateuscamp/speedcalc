@@ -1,0 +1,115 @@
+namespace calc.ui
+
+// Interface da v1 (ADR-0003): TUI em pkg/tui (BF-1 adia a janela nativa pkg/ui).
+// O TextInputState guarda o texto; Enter submete e o histórico fica em entries.
+
+@derive(Copy)
+pub enum Msg {
+    Noop,
+}
+
+pub struct State {
+    pub input: tui.TextInputState,
+    pub entries: Vec<str>,
+    pub error: str,
+}
+
+pub fn State.new() -> State {
+    State {
+        input: tui.TextInputState.single_line(),
+        entries: Vec.new<str>(),
+        error: "",
+    }
+}
+
+priv fn error_message(e: calc.eval.Error) -> str {
+    match e {
+        .Parse { at: _, kind: _ } => "erro de sintaxe",
+        .MalformedNumber => "número inválido",
+        .DivByZero => "divisão por zero",
+        .Overflow => "fora do limite",
+        .UnknownVariable { name } => "variável desconhecida: $name",
+        .ExponentNotInteger => "expoente precisa ser inteiro",
+        .Unsupported => "operação não suportada",
+    }
+}
+
+priv fn history_line(src: str, result: str) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str(src)
+    out.push_str(" = ")
+    out.push_str(result)
+    out.to_str() ?? ""
+}
+
+priv fn submit(mut s: State) {
+    let src = s.input.text()
+    if src.len() == 0 {
+        return
+    }
+    let res = try { calc.eval.evaluate_in(src, calc.eval.Environment.new())? }
+    match res {
+        .Ok(v) => {
+            s.entries.push(history_line(src, v.to_str()))
+            s.error = ""
+            s.input.clear()
+        }
+        .Err(e) => s.error = error_message(e),
+    }
+}
+
+pub fn draw(mut s: State, mut v: tui.View<Msg>) {
+    v.col(tui.Box { padding: .all(1) }) { mut v =>
+        for i in 0..s.entries.len() {
+            v.text(s.entries[i])
+        }
+        tui.text_input(mut v, "input", mut s.input, "1+2*3")
+        if s.error.len() > 0 {
+            v.text(s.error, .{ dim: true })
+        }
+    }
+}
+
+pub fn update(mut s: State, move msg: Msg) -> tui.Action {
+    match msg {
+        .Noop => {},
+    }
+    tui.Action.None
+}
+
+pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action {
+    match ev {
+        terminal.Event.Key { code, mods, kind } => {
+            let action = s.input.handle_key(tui.KeyEvent { code, mods, kind })
+            match action {
+                .Submit => {
+                    submit(mut s)
+                    tui.Action.Redraw
+                }
+                .Changed => tui.Action.Redraw,
+                .Cancel => tui.Action.None,
+                .None => tui.Action.None,
+            }
+        }
+        _ => tui.Action.None,
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+        let config = tui.RunConfig { title: "speedcalc" }
+        let rt = tui.Runtime.new<Msg>(80, 24, ui.tokens.Theme.Dark, terminal.caps_from_env(), config)
+        let wake = terminal.WakeChannel.open()
+        defer terminal.WakeChannel.close(move wake)
+        let inbox = std.sync.Channel.new<Msg>(16)
+        defer std.sync.Channel.release(inbox)
+        let state = State.new()
+        let status = tui.run(
+            mut rt, mut state, config, wake, inbox,
+            { mut s, mut v => draw(mut s, mut v) },
+            { mut s, move msg => update(mut s, msg) },
+            { mut s, ev, _ => on_key(mut s, ev) },
+        )
+        if status == 0 { 0 } else { 1 }
+    }
+}

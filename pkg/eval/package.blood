@@ -1,0 +1,9 @@
+Package {
+    name: "calc.eval"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "calc.expr" }
+        Dep { name: "calc.number" }
+    ]
+}

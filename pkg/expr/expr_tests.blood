@@ -1,0 +1,139 @@
+namespace calc.expr
+
+test "parses multiplication before addition" {
+    let got = parse("1+2*3")?
+    let want = Ast.Binary {
+        op: BinOp.Add,
+        left: Ast.Number { text: "1" },
+        right: Ast.Binary {
+            op: BinOp.Mul,
+            left: Ast.Number { text: "2" },
+            right: Ast.Number { text: "3" },
+        },
+    }
+    assert got == want
+}
+
+test "parses identifiers and function calls" {
+    assert parse("x")? == Ast.Variable { name: "x" }
+    assert parse("alpha_1 + beta")? == Ast.Binary {
+        op: BinOp.Add,
+        left: Ast.Variable { name: "alpha_1" },
+        right: Ast.Variable { name: "beta" },
+    }
+    let call = parse("max(1, 2+3)")?
+    let want = Ast.Call {
+        name: "max",
+        args: [
+            Ast.Number { text: "1" },
+            Ast.Binary {
+                op: BinOp.Add,
+                left: Ast.Number { text: "2" },
+                right: Ast.Number { text: "3" },
+            },
+        ],
+    }
+    assert call == want
+    assert parse("f()")? == Ast.Call { name: "f", args: [] }
+}
+
+test "reports parse errors with position and kind" {
+    assert error_of("") == .Some(ParseError { at: 0, kind: ParseErrorKind.Empty })
+    assert error_of("   ") == .Some(ParseError { at: 3, kind: ParseErrorKind.Empty })
+    assert error_of("1+") == .Some(ParseError { at: 2, kind: ParseErrorKind.UnexpectedEnd })
+    assert error_of("(1+2") == .Some(ParseError { at: 4, kind: ParseErrorKind.UnexpectedEnd })
+    assert error_of("1 2") == .Some(ParseError { at: 2, kind: ParseErrorKind.UnexpectedToken })
+    assert error_of("1+)") == .Some(ParseError { at: 2, kind: ParseErrorKind.UnexpectedToken })
+    assert error_of("1@2") == .Some(ParseError { at: 1, kind: ParseErrorKind.InvalidCharacter })
+    assert error_of("1.") == .Some(ParseError { at: 2, kind: ParseErrorKind.InvalidNumber })
+    assert error_of("1e+") == .Some(ParseError { at: 2, kind: ParseErrorKind.InvalidNumber })
+    assert error_of("max(1,)") == .Some(ParseError { at: 6, kind: ParseErrorKind.UnexpectedToken })
+}
+
+priv fn error_of(source: str) -> Option<ParseError> {
+    let r = try { parse(source)? }
+    match r {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e),
+    }
+}
+
+test "parentheses override precedence" {
+    let got = parse("(1+2)*3")?
+    let want = Ast.Binary {
+        op: BinOp.Mul,
+        left: Ast.Binary {
+            op: BinOp.Add,
+            left: Ast.Number { text: "1" },
+            right: Ast.Number { text: "2" },
+        },
+        right: Ast.Number { text: "3" },
+    }
+    assert got == want
+}
+
+test "subtraction and division are left associative" {
+    let got = parse("1-2-3")?
+    let want = Ast.Binary {
+        op: BinOp.Sub,
+        left: Ast.Binary {
+            op: BinOp.Sub,
+            left: Ast.Number { text: "1" },
+            right: Ast.Number { text: "2" },
+        },
+        right: Ast.Number { text: "3" },
+    }
+    assert got == want
+    let got2 = parse("6/2*3")?
+    let want2 = Ast.Binary {
+        op: BinOp.Mul,
+        left: Ast.Binary {
+            op: BinOp.Div,
+            left: Ast.Number { text: "6" },
+            right: Ast.Number { text: "2" },
+        },
+        right: Ast.Number { text: "3" },
+    }
+    assert got2 == want2
+}
+
+test "unary minus binds looser than power" {
+    let got = parse("-2^2")?
+    let want = Ast.Unary {
+        op: UnaryOp.Neg,
+        inner: Ast.Binary {
+            op: BinOp.Pow,
+            left: Ast.Number { text: "2" },
+            right: Ast.Number { text: "2" },
+        },
+    }
+    assert got == want
+    let got2 = parse("(-2)^2")?
+    let want2 = Ast.Binary {
+        op: BinOp.Pow,
+        left: Ast.Unary { op: UnaryOp.Neg, inner: Ast.Number { text: "2" } },
+        right: Ast.Number { text: "2" },
+    }
+    assert got2 == want2
+}
+
+test "power is right associative and accepts unary exponent" {
+    let got = parse("2^3^2")?
+    let want = Ast.Binary {
+        op: BinOp.Pow,
+        left: Ast.Number { text: "2" },
+        right: Ast.Binary {
+            op: BinOp.Pow,
+            left: Ast.Number { text: "3" },
+            right: Ast.Number { text: "2" },
+        },
+    }
+    assert got == want
+    let got2 = parse("2^-3")?
+    let want2 = Ast.Binary {
+        op: BinOp.Pow,
+        left: Ast.Number { text: "2" },
+        right: Ast.Unary { op: UnaryOp.Neg, inner: Ast.Number { text: "3" } },
+    }
+    assert got2 == want2
+}

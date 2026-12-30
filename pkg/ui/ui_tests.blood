@@ -1,0 +1,16 @@
+namespace calc.ui
+
+test "enter evaluates expression and appends history" {
+    let app = tui.TestApp.new<Msg>(40u16, 8u16)
+    let state = State.new()
+    let _ = app.draw { mut v => draw(mut state, mut v) }
+    let events = app.feed_bytes(b"1+2*3\r")
+    for ev in events {
+        let _ = on_key(mut state, ev)
+    }
+    let _ = app.draw { mut v => draw(mut state, mut v) }
+    assert state.entries.len() == 1
+    assert state.entries[0] == "1+2*3 = 7"
+    assert state.input.text() == ""
+    assert app.contains("1+2*3 = 7")
+}
