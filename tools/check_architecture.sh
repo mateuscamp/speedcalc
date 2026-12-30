@@ -31,9 +31,91 @@ dep_allowed() {
     return 0
 }
 
+strip_comments() {
+    awk '
+    {
+        line = $0; out = ""; in_s = 0; esc = 0; n = length(line); i = 1
+        while (i <= n) {
+            c = substr(line, i, 1)
+            if (in_s) {
+                out = out c
+                if (esc) { esc = 0 }
+                else if (c == "\\") { esc = 1 }
+                else if (c == "\"") { in_s = 0 }
+                i++
+                continue
+            }
+            if (c == "\"") { in_s = 1; out = out c; i++; continue }
+            if (c == "/" && i < n && substr(line, i + 1, 1) == "/") break
+            out = out c; i++
+        }
+        print out
+    }' "$1"
+}
+
+manifest_bracket() {
+    awk -v field="$1" '
+    {
+        text = $0
+        n = length(text)
+        for (i = 1; i <= n; i++) {
+            c = substr(text, i, 1)
+            if (c == "\"") {
+                i++
+                while (i <= n) {
+                    c2 = substr(text, i, 1)
+                    if (c2 == "\\") { i += 2; continue }
+                    if (c2 == "\"") break
+                    i++
+                }
+                continue
+            }
+            if (c ~ /[A-Za-z_]/) {
+                s = i
+                while (i <= n && substr(text, i, 1) ~ /[A-Za-z0-9_]/) i++
+                word = substr(text, s, i - s)
+                if (word == field) {
+                    j = i
+                    while (j <= n && substr(text, j, 1) ~ /[[:space:]]/) j++
+                    if (j <= n && substr(text, j, 1) == ":") {
+                        j++
+                        while (j <= n && substr(text, j, 1) ~ /[[:space:]]/) j++
+                        if (j <= n && substr(text, j, 1) == "[") {
+                            bstart = j + 1
+                            depth = 0
+                            in_s = 0
+                            esc = 0
+                            while (j <= n) {
+                                ch = substr(text, j, 1)
+                                if (in_s) {
+                                    if (esc) esc = 0
+                                    else if (ch == "\\") esc = 1
+                                    else if (ch == "\"") in_s = 0
+                                } else if (ch == "\"") {
+                                    in_s = 1
+                                } else if (ch == "[") {
+                                    depth++
+                                } else if (ch == "]") {
+                                    depth--
+                                    if (depth == 0) {
+                                        print substr(text, bstart, j - bstart)
+                                        break
+                                    }
+                                }
+                                j++
+                            }
+                            i = j
+                        }
+                    }
+                }
+            }
+        }
+    }'
+}
+
 manifest_pkg_name() {
-    tr '\n' ' ' < "$1" |
-        sed -n 's/.*Package[[:space:]]*{[^{]*name:[[:space:]]*"\([^"]*\)".*/\1/p'
+    strip_comments "$1" | tr '\n' ' ' |
+        sed -n 's/.*Package[[:space:]]*{[^{]*name[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 }
 
 for manifest in pkg/*/package.blood; do
@@ -47,17 +129,41 @@ for manifest in pkg/*/package.blood; do
         fail "$manifest: pacote $pkg nao previsto no ADR-0001"
         continue
     fi
-    flat=$(tr '\n' ' ' < "$manifest")
+    flat=$(strip_comments "$manifest" | tr '\n' ' ')
 
-    # Dependências: cada Dep { ... } em uma linha lógica dentro do manifesto.
-    deps=$(printf '%s\n' "$flat" |
+    # Dependências de produção: só `deps:`, nunca `test_deps:` (o verify é a
+    # única test_dep permitida, e só com source .Blood oficial — AGENTS.md).
+    deps_content=$(printf '%s\n' "$flat" | manifest_bracket deps)
+    deps=$(printf '%s\n' "$deps_content" |
         grep -o 'Dep[[:space:]]*{[^}]*}' 2>/dev/null |
-        sed -n 's/.*name:[[:space:]]*"\([^"]*\)".*/\1/p' || true)
+        sed -n 's/.*name[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' || true)
     for dep in $deps; do
         if ! dep_allowed "$pkg" "$dep"; then
             fail "$manifest: dependencia $pkg -> $dep proibida (ADR-0001)"
         fi
     done
+    test_content=$(printf '%s\n' "$flat" | manifest_bracket test_deps)
+    test_blocks=$(printf '%s\n' "$test_content" |
+        grep -o 'Dep[[:space:]]*{[^}]*}' 2>/dev/null || true)
+    if [ -n "$test_blocks" ]; then
+        while IFS= read -r block; do
+            [ -n "$block" ] || continue
+            tdep=$(printf '%s\n' "$block" |
+                sed -n 's/.*name[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+            case "$tdep" in
+                verify)
+                    if ! printf '%s\n' "$block" |
+                        grep -Eq 'source[[:space:]]*:[[:space:]]*\.Blood([^A-Za-z0-9_]|$)' ||
+                        printf '%s\n' "$block" | grep -Eq '\.Path|\.Git'; then
+                        fail "$manifest: test_dep $pkg -> verify precisa de source: .Blood oficial (AGENTS.md)"
+                    fi
+                    ;;
+                *) fail "$manifest: test_dep $pkg -> ${tdep:-?} proibida (so verify, AGENTS.md)" ;;
+            esac
+        done <<EOF
+$test_blocks
+EOF
+    fi
 
     # Caps: number/expr/eval sem nenhuma; session so Fs, Env; sem Net/Process.
     case "$pkg" in

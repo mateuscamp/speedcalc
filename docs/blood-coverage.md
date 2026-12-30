@@ -19,13 +19,13 @@ Toolchain: Blood 0.0.26 (`blood guide list` para os tópicos).
 | Campos `priv` em `struct` público (encapsulamento) | `Decimal` em `pkg/number/decimal.blood` | acessores em `decimal_tests.blood` (`is_integer`, `integer_abs_bounded`) | coberto |
 | Tipos lineares | `Decimal`/buffers, se aplicável | teste de liberação | planejado |
 | Generics e traits (`T: Ord`, `impl`, operadores via `Eq`/`Ord`) | `Decimal`, comparação, formatação | vetores + propriedades | planejado |
-| Closures e callbacks (`fn` vs closure) | `calc.ui` (closures em `tui.run` e captura mutável no `TestApp.draw`), `pkg/verify` | `ui_tests.blood` (FT); property ainda não | parcial |
+| Closures e callbacks (`fn` vs closure) | `calc.ui` (`tui.run`, `TestApp.draw`), `calc.number`/`calc.expr` (closures de `verify.property`) | `ui_tests.blood`, `property_tests.blood` | coberto |
 | `Vec`, `Map`, `str`/`view str`, `std.bytes.Bytes`/`Reader` | `Vec<u8>` e `Bytes` em `pkg/number` | `decimal_tests.blood` | parcial (falta `Map`/`Reader`) |
 | `std.num`/`std.i64` (`min`/`max`, `div_floor`) e casts inteiros (`to_u64`/`to_i64`/`to_u8`/`to_u32`) | `calc.number` (`sqrt_seed`, `factorial`, limites), `calc.session` | vetores + suíte | coberto |
 | `std.bigint.BigInt` e/ou pernas próprias em `Vec` | pernas próprias em `Vec<u8>` em `pkg/number` | 313 vetores de oráculo | coberto (pernas próprias; `BigInt` não usado) |
 | `std.json` encode/decode (`@derive(std.Json)`) | `Session`/`HistoryEntry` em `pkg/session/session.blood` | round-trip e JSON inválido em `session_tests.blood` | coberto |
 | `std.r#test.TempDir`/`MemFs`, seeds e fuzz (`blood test --fuzz`) | `TempDir` em `calc.session` | `session_tests.blood` (permissões) | parcial (`MemFs`/fuzz pendentes) |
-| `pkg/verify` (property, shrinking, replay) | invariantes de `Decimal` e parser | `make check` | planejado |
+| `pkg/verify` (property, shrinking, replay) | invariantes de `Decimal` (`parse`/`to_str`, comutatividade, cancelamento, `sqrt(x*x)`, recorrência do fatorial) e parser (espaços/parenteses) | `property_tests.blood` (6 em number + 1 em expr) | coberto |
 | `pkg/tui` (`tui.View`, `TextInputState`, `tui.TestApp`) + teste headless | `calc.ui` | `ui_tests.blood` (18 testes, FT) | coberto (janela nativa `pkg/ui` adiada por BF-1) |
 | `blood bench` e `@budget`/contadores de alocação | `calc.number` (+, *, /, sqrt) | `make check`/CI | planejado |
 | Diagnósticos: `blood check`, `lint`, `map`, `show`, `profile` | relatório de cada fatia | revisão | planejado |
@@ -37,6 +37,29 @@ entram se um objetivo específico os pedir em ADR novo.
 
 ## Notas de execução
 
+- **Fatia 9 — `pkg/verify`: property tests no núcleo (2026-12-30):**
+  `verify` (oficial da toolchain; `package.lock`) adicionado como `test_deps` de
+  `calc.number` e `calc.expr`; versões patch `0.2.1`/`0.1.1`.
+  `pkg/number/property_tests.blood`: round-trip `parse`/`to_str` contra valor
+  esperado (gerador até 70 dígitos, expoente ±30, zero/`0.000`, sinais `+`/`-`,
+  `e`/`E` com sinal, arredondamento half-even calculado à mão no teste),
+  `+`/`*` comutativos com o gerador amplo, `(a + b) - b = a` e
+  `sqrt(x*x) = |x|` com gerador pequeno exato, recorrência do fatorial em
+  `0..=34` (`verify.property`, seeds fixas, 200/150/150/100/100 trials), e
+  teste com `verify.check` que viola de propósito, exige witness `Tape` com
+  `shrink.replays > 0`, reexecuta o token `bt1_` via `verify.check(replay:)`
+  e confirma `seen == 10` (mínimo do shrinkage). `pkg/expr/property_tests.blood`:
+  AST igual com espaços e parênteses externos para números, variáveis,
+  chamadas `f(...)`, parênteses aninhados, unário com espaço e
+  `+ - * / % ^` (150 trials). `tools/check_architecture.sh` remove
+  comentários `//` respeitando strings, aceita `name :` com espaço, pareia
+  colchetes aninhados e separa `deps:` de produção de `test_deps:` (só
+  `verify` com `source: .Blood` oficial); `tools/check_selftest.sh` ganhou
+  7 casos (12→19: 3 verdes + 16 violações). Testes 85→92 (number 35 = 29 + 6,
+  expr 10 = 9 + 1; eval 12, session 17, ui 18). Tempos medidos (após mudança
+  em property tests): `blood check` 347 ms; `blood test` 463 ms; suíte sem
+  cache de veredito ~1,1 s. Os 7 testes novos passaram de primeira (lacuna de
+  TDD registrada); mutações em cópia descartável (ver gate) derrubam-nos.
 - **Fatia 8 — `sqrt`, fatorial e funções no `calc.eval` (2026-12-30):**
   `calc.number` 0.2.0: `Decimal.sqrt` (Newton com seed pelo expoente, precisão
   de trabalho 140 = 90 dígitos de guarda, 12 iterações, round half-even a 50;

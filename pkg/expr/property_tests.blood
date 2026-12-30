@@ -1,0 +1,129 @@
+namespace calc.expr
+
+// Property tests de calc.expr com pkg/verify (ADR-0003): espaços e parênteses
+// externos não mudam o AST de expressões geradas (operadores, chamadas,
+// variáveis, parênteses aninhados e sinal unário).
+
+priv struct ExprPair {
+    plain: str,
+    spaced: str,
+}
+
+test "property: whitespace and outer parentheses preserve AST" {
+    verify.property(name: "parser_whitespace", seed: 20261235u64, trials: 150u64) { mut t =>
+        let pair = gen_expr_pair(mut t)
+        match try { same_ast_ok(pair.plain, pair.spaced)? } {
+            .Ok(ok) => ok,
+            .Err(_) => false,
+        }
+    }
+}
+
+priv fn pick_op(mut t: std.Tape) -> str {
+    match t.pick(6u64) {
+        0u64 => "+",
+        1u64 => "-",
+        2u64 => "*",
+        3u64 => "/",
+        4u64 => "%",
+        _ => "^",
+    }
+}
+
+priv fn pick_name(which: u64) -> str {
+    match which {
+        0u64 => "x",
+        1u64 => "y",
+        _ => "alpha_1",
+    }
+}
+
+priv fn gen_number(mut t: std.Tape) -> str {
+    let n = t.uint_span(1u64, 3u64)
+    let b = std.bytes.Bytes.new()
+    b.push_u64(t.uint_span(1u64, 9u64))
+    let i: u64 = 1
+    while i < n {
+        b.push_u64(t.pick(10u64))
+        i += 1
+    }
+    b.to_str() ?? "1"
+}
+
+priv fn gen_atom_pair(mut t: std.Tape) -> ExprPair {
+    let kind = t.pick(4u64)
+    if kind == 0u64 {
+        let n = gen_number(mut t)
+        return ExprPair { plain: n.clone(), spaced: n }
+    }
+    if kind == 1u64 {
+        let name = pick_name(t.pick(3u64))
+        return ExprPair { plain: name.clone(), spaced: name }
+    }
+    if kind == 2u64 {
+        let arg = gen_number(mut t)
+        if t.draw<bool>() {
+            let second = gen_number(mut t)
+            return ExprPair { plain: "f(${arg}, ${second})", spaced: "f( ${arg} , ${second} )" }
+        }
+        return ExprPair { plain: "f(${arg})", spaced: "f( ${arg} )" }
+    }
+    let n = gen_number(mut t)
+    ExprPair { plain: "(${n})", spaced: "( ${n} )" }
+}
+
+priv fn gen_term_pair(mut t: std.Tape) -> ExprPair {
+    let base = gen_atom_pair(mut t)
+    let plain = base.plain
+    let spaced = base.spaced
+    let wraps = t.uint_span(0u64, 2u64)
+    let i: u64 = 0
+    while i < wraps {
+        let p2 = "(${plain})"
+        let s2 = "( ${spaced} )"
+        plain = p2
+        spaced = s2
+        i += 1
+    }
+    let sign = t.pick(3u64)
+    if sign == 1u64 {
+        let p2 = "-${plain}"
+        let s2 = "- ${spaced}"
+        return ExprPair { plain: p2, spaced: s2 }
+    }
+    if sign == 2u64 {
+        let p2 = "+${plain}"
+        let s2 = "+ ${spaced}"
+        return ExprPair { plain: p2, spaced: s2 }
+    }
+    ExprPair { plain: plain, spaced: spaced }
+}
+
+priv fn gen_expr_pair(mut t: std.Tape) -> ExprPair {
+    let terms = t.uint_span(1u64, 4u64)
+    let plain = std.bytes.Bytes.new()
+    let spaced = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < terms {
+        if i > 0u64 {
+            let op = pick_op(mut t)
+            plain.push_str(op)
+            spaced.push_str(" ")
+            spaced.push_str(op)
+            spaced.push_str(" ")
+        }
+        let term = gen_term_pair(mut t)
+        plain.push_str(term.plain)
+        spaced.push_str(term.spaced)
+        i += 1
+    }
+    spaced.push_str(" ")
+    ExprPair { plain: plain.to_str() ?? "1", spaced: spaced.to_str() ?? "1" }
+}
+
+priv fn same_ast_ok(plain: str, spaced: str) -> bool fails { ParseError } {
+    let a = parse(plain)?
+    let b = parse(spaced)?
+    let c = parse("(${plain})")?
+    a == b && a == c
+}
