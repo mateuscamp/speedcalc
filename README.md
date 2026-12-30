@@ -3,9 +3,24 @@
 Calculadora científica de alta precisão (decimal, 50 dígitos) baseada no
 SpeedCrunch, escrita em [Blood](https://blood-lang.org/) 0.0.26.
 
-> **Status:** experimento em andamento (pacotes em 0.x), sem compatibilidade
+> **Status:** experimento em andamento (pacotes em 0.x), **paralisado por
+> enquanto** aguardando maior maturidade da linguagem; sem compatibilidade
 > garantida. O objetivo é testar a linguagem Blood usando a calculadora como
 > carga real — não é paridade de produto com o SpeedCrunch (ADR-0003).
+
+## Retomada
+
+Gatilhos para retomar as implementações:
+
+- o Blood reconhecer headers do Nix store — [anomalyco/blood#1775](https://github.com/anomalyco/blood/issues/1775) e [anomalyco/blood#4675](https://github.com/anomalyco/blood/pull/4675);
+- o `pkg/ui` aceitar `wgpu-native`/wrapper `BLOOD_CC` fora dos roots de sistema no Linux — [anomalyco/blood#5959](https://github.com/anomalyco/blood/issues/5959);
+- ou atualizar a toolchain pinada (exige ADR novo).
+
+Abertos os gatilhos, a ordem é: `BF-1` (`docs/blood-findings.md`), variáveis
+com atribuição e constantes/funções restantes da v1, e as pendências locais
+(`RE-2`/`RE-3`/`RE-4` da Fatia 7, `MemFs`/fuzz, `BF-3`). `BF-2` fica fora
+desses gatilhos: só destrava se a toolchain nova expuser `umask` público (ou
+com uma issue própria a abrir).
 
 ## O que já funciona
 
