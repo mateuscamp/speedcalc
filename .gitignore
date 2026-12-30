@@ -1,0 +1,32 @@
+# build / ferramentas
+.blood/
+.direnv/
+result
+result-*
+/speedcalc
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+*.wasm
+__pycache__/
+*.pyc
+.venv/
+
+# segredos e ambiente local (repositorio publico)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+secrets/
+
+# dados locais/sessoes reais
+session.json
+*.session.json

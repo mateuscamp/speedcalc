@@ -1,0 +1,49 @@
+# speedcalc
+
+Calculadora científica de alta precisão (decimal, 50 dígitos) baseada no
+SpeedCrunch, escrita em [Blood](https://blood-lang.org/) 0.0.26.
+
+> **Status:** experimento pré-0.1.0 em andamento, sem compatibilidade
+> garantida. O objetivo é testar a linguagem Blood usando a calculadora como
+> carga real — não é paridade de produto com o SpeedCrunch (ADR-0003).
+
+## O que já funciona
+
+- `calc.number` — `Decimal` em Blood puro (dígitos base 10, `Vec<u8>`), parse,
+  formatação, arredondamento half-even a 50 dígitos, `+ - * / %`, resto exato e
+  comparado contra 213 vetores de oráculo (Python 3.14.10 `decimal`).
+- `calc.expr` — lexer + parser descendente recursivo (precedência, parênteses,
+  unário, `^` à direita, identificadores e chamadas) com erro tipado e posição.
+- `calc.eval` — avaliador sobre `Environment`, `+ - * / % ^`, variáveis e erro
+  tipado (`DivByZero`, `UnknownVariable`, `ExponentNotInteger`, etc.).
+- `calc.ui` — TUI em `pkg/tui` (entrada, histórico, Enter avalia), com teste
+  funcional headless em `tui.TestApp`.
+
+## Comandos
+
+```sh
+nix develop          # ou `direnv allow`: Blood 0.0.26, clang, lld
+make check           # blood check + blood test + blood lint + arquitetura
+blood run calc.ui.main
+```
+
+O oráculo de `calc.number` é regenerado fora do produto:
+
+```sh
+uv run --no-project python pkg/number/oracle/gen_vectors.py \
+  > pkg/number/oracle/vectors.blood
+```
+
+## Estrutura
+
+- `pkg/number/` (`calc.number`), `pkg/expr/` (`calc.expr`), `pkg/eval/` (`calc.eval`), `pkg/ui/` (`calc.ui`)
+- `docs/adr/` — decisões (0001 arquitetura de pacotes, 0002 motor decimal próprio, 0003 experimento Blood)
+- `docs/blood-coverage.md` — checklist de recursos do Blood exercitados
+- `docs/blood-findings.md` — diário de atrito da linguagem (BF-N)
+- `tools/check_architecture.sh` — fitness functions de fronteira, caps, FFI e legibilidade
+- `AGENTS.md` — contrato do agente (comandos, fronteiras, TDD, segurança, versionamento)
+
+## Licença
+
+GPL-3.0-or-later (`LICENSE`). Constantes/funções/unidades futuras vindas do
+SpeedCrunch (GPL-2.0-or-later) guardam origem e commit.
