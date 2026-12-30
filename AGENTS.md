@@ -211,9 +211,12 @@ editar Blood: `blood check` e `blood test` (ambos sincronizam do disco).
 
 - Ativo: histórico/sessões salvas (podem conter números pessoais) e config.
 - Atacante 1 — outro usuário local, backup ou sincronização lendo arquivos:
-  `os.umask(0o077)` no ponto de entrada antes de criar arquivo; diretório de
-  dados `0700`; arquivos `0600`; arquivo existente com permissão mais aberta é
-  corrigido ou recusado (nunca usado em silêncio). Provado por teste.
+  `os.umask(0o077)` no ponto de entrada antes de criar arquivo (BF-2: Blood
+  0.0.26 não expõe `umask` público e `calc.*` não pode `extern service`; o
+  contorno são os modos explícitos `0700`/`0600` em cada criação e a recusa em
+  `load`); diretório de dados `0700`; arquivos `0600`; arquivo existente com
+  permissão mais aberta é corrigido ou recusado (nunca usado em silêncio).
+  Provado por teste (exceto o `umask` global, BF-2).
 - Atacante 2 — expressão colada ou arquivo de sessão hostil: todo texto de
   fora passa por teto de bytes, teto de tokens e profundidade de parse;
   resultado limitado a `MAX_DIGITS = 250` (mesmo teto do SpeedCrunch) e a

@@ -1,7 +1,9 @@
 namespace calc.ui
 
 // Interface da v1 (ADR-0003): TUI em pkg/tui (BF-1 adia a janela nativa pkg/ui).
-// O TextInputState guarda o texto; Enter submete e o histórico fica em entries.
+// O TextInputState guarda o texto; Enter submete e o histórico vai para a
+// sessão persistida em calc.session (caminho vazio = só memória, nos testes
+// e quando o load falha).
 
 @derive(Copy)
 pub enum Msg {
@@ -10,15 +12,57 @@ pub enum Msg {
 
 pub struct State {
     pub input: tui.TextInputState,
-    pub entries: Vec<str>,
+    pub session: calc.session.Session,
+    pub session_path: str,
     pub error: str,
+    pub session_warning: str,
+}
+
+priv fn empty_state(session_path: str, session_warning: str) -> State {
+    State {
+        input: tui.TextInputState.single_line(),
+        session: calc.session.Session { entries: [] },
+        session_path: session_path.clone(),
+        error: "",
+        session_warning: session_warning.clone(),
+    }
 }
 
 pub fn State.new() -> State {
-    State {
-        input: tui.TextInputState.single_line(),
-        entries: Vec.new<str>(),
-        error: "",
+    empty_state("", "")
+}
+
+pub fn State.open(path: str) -> State needs { std.sys.Fs } {
+    if path.len() == 0 {
+        return empty_state("", "caminho da sessão inválido")
+    }
+    match try { calc.session.load_or_empty(path)? } {
+        .Ok(s) => {
+            let state = empty_state(path, "")
+            state.session = s
+            state
+        }
+        // Load falhou: não guarda o caminho para o primeiro Enter não
+        // sobrescrever um arquivo que não foi lido (RC-2/RE-1).
+        .Err(e) => empty_state("", session_error_message(e)),
+    }
+}
+
+pub fn State.open_default() -> State needs { std.sys.Env, std.sys.Fs } {
+    match try { calc.session.default_file()? } {
+        .Ok(path) => State.open(path),
+        .Err(e) => empty_state("", session_error_message(e)),
+    }
+}
+
+priv fn session_error_message(e: calc.session.Error) -> str {
+    match e {
+        .Io { error: _ } => "erro ao acessar a sessão",
+        .Json { error: _ } => "sessão inválida",
+        .InvalidUtf8 => "sessão inválida",
+        .InvalidPath { path: _ } => "caminho da sessão inválido",
+        .UnsafePermissions { path: _, mode: _ } => "permissões da sessão inseguras",
+        .TooLarge { bytes: _ } => "sessão grande demais",
     }
 }
 
@@ -43,7 +87,7 @@ priv fn history_line(src: str, result: str) -> str {
     out.to_str() ?? ""
 }
 
-priv fn submit(mut s: State) {
+priv fn submit(mut s: State) needs { std.sys.Fs } {
     let src = s.input.text()
     if src.len() == 0 {
         return
@@ -51,9 +95,18 @@ priv fn submit(mut s: State) {
     let res = try { calc.eval.evaluate_in(src, calc.eval.Environment.new())? }
     match res {
         .Ok(v) => {
-            s.entries.push(history_line(src, v.to_str()))
+            s.session.entries.push(calc.session.HistoryEntry {
+                expression: src.clone(),
+                result: v.to_str(),
+            })
             s.error = ""
             s.input.clear()
+            if s.session_path.len() > 0 {
+                match try { calc.session.save(s.session_path, s.session)? } {
+                    .Ok(_) => s.session_warning = "",
+                    .Err(e) => s.session_warning = session_error_message(e),
+                }
+            }
         }
         .Err(e) => s.error = error_message(e),
     }
@@ -61,12 +114,16 @@ priv fn submit(mut s: State) {
 
 pub fn draw(mut s: State, mut v: tui.View<Msg>) {
     v.col(tui.Box { padding: .all(1) }) { mut v =>
-        for i in 0..s.entries.len() {
-            v.text(s.entries[i])
+        for i in 0..s.session.entries.len() {
+            let e = s.session.entries[i]
+            v.text(history_line(e.expression, e.result))
         }
         tui.text_input(mut v, "input", mut s.input, "1+2*3")
         if s.error.len() > 0 {
             v.text(s.error, .{ dim: true })
+        }
+        if s.session_warning.len() > 0 {
+            v.text(s.session_warning, .{ dim: true })
         }
     }
 }
@@ -78,7 +135,7 @@ pub fn update(mut s: State, move msg: Msg) -> tui.Action {
     tui.Action.None
 }
 
-pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action {
+pub fn on_key(mut s: State, ev: terminal.Event) -> tui.Action needs { std.sys.Fs } {
     match ev {
         terminal.Event.Key { code, mods, kind } => {
             let action = s.input.handle_key(tui.KeyEvent { code, mods, kind })
@@ -104,7 +161,7 @@ pub fn main() -> u8 {
         defer terminal.WakeChannel.close(move wake)
         let inbox = std.sync.Channel.new<Msg>(16)
         defer std.sync.Channel.release(inbox)
-        let state = State.new()
+        let state = State.open_default()
         let status = tui.run(
             mut rt, mut state, config, wake, inbox,
             { mut s, mut v => draw(mut s, mut v) },

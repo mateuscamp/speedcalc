@@ -3,7 +3,7 @@
 Calculadora científica de alta precisão (decimal, 50 dígitos) baseada no
 SpeedCrunch, escrita em [Blood](https://blood-lang.org/) 0.0.26.
 
-> **Status:** experimento pré-0.1.0 em andamento, sem compatibilidade
+> **Status:** experimento em andamento (pacotes em 0.2.0), sem compatibilidade
 > garantida. O objetivo é testar a linguagem Blood usando a calculadora como
 > carga real — não é paridade de produto com o SpeedCrunch (ADR-0003).
 
@@ -16,8 +16,12 @@ SpeedCrunch, escrita em [Blood](https://blood-lang.org/) 0.0.26.
   unário, `^` à direita, identificadores e chamadas) com erro tipado e posição.
 - `calc.eval` — avaliador sobre `Environment`, `+ - * / % ^`, variáveis e erro
   tipado (`DivByZero`, `UnknownVariable`, `ExponentNotInteger`, etc.).
-- `calc.ui` — TUI em `pkg/tui` (entrada, histórico, Enter avalia), com teste
-  funcional headless em `tui.TestApp`.
+- `calc.session` — `Session`/`HistoryEntry` em JSON, gravação atômica `0600`
+  em diretório `0700`, leitura com teto de 1 MiB e recusa de arquivo/pai
+  frouxo ou symlink.
+- `calc.ui` — TUI em `pkg/tui` (entrada, histórico, Enter avalia), teste
+  funcional headless em `tui.TestApp`, histórico restaurado/gravado via
+  `calc.session` (XDG; BF-2 sem `umask` global).
 
 ## Comandos
 
@@ -42,7 +46,7 @@ uv run --no-project python pkg/number/oracle/gen_vectors.py \
 
 ## Estrutura
 
-- `pkg/number/` (`calc.number`), `pkg/expr/` (`calc.expr`), `pkg/eval/` (`calc.eval`), `pkg/ui/` (`calc.ui`)
+- `pkg/number/` (`calc.number`), `pkg/expr/` (`calc.expr`), `pkg/eval/` (`calc.eval`), `pkg/session/` (`calc.session`), `pkg/ui/` (`calc.ui`)
 - `docs/adr/` — decisões (0001 arquitetura de pacotes, 0002 motor decimal próprio, 0003 experimento Blood)
 - `docs/gates/` — template e evidência obrigatória de gate por branch
 - `docs/blood-coverage.md` — checklist de recursos do Blood exercitados

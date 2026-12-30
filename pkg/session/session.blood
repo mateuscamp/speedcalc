@@ -24,6 +24,8 @@ pub enum Error {
     TooLarge { bytes: u64 },
 }
 
+// Modos explícitos em cada criação: std.os não expõe umask em 0.0.26 e calc.*
+// não pode declarar FFI própria (BF-2). Grupo/outros ficam fora do pedido.
 pub const MAX_SESSION_BYTES: u64 = 1_048_576
 pub const FILE_MODE: u32 = 0o600
 pub const DIR_MODE: u32 = 0o700
@@ -42,15 +44,28 @@ priv fn check_dir_mode(path: str) -> () needs { std.sys.Fs } fails { Error } {
     }
 }
 
-priv fn create_ancestors(path: str) -> () needs { std.sys.Fs } fails { Error } {
-    let r = try { std.path.parent(path)? }
-    match r {
-        .Ok(p) => {
-            if p.len() > 0 && p != path {
-                try { std.sys.Fs.make_dir_all(p)? } catch { e => fail wrap_io(e) }
+priv fn create_private_chain(dir: str) -> () needs { std.sys.Fs } fails { Error } {
+    let missing = Vec.new<str>()
+    let current = dir.clone()
+    let done = false
+    while current.len() > 0 && !done {
+        let exists = try { std.sys.Fs.exists(current)? } catch { e => fail wrap_io(e) }
+        if exists {
+            done = true
+        } else {
+            missing.push(current.clone())
+            match try { std.path.parent(current)? } {
+                .Ok(p) => {
+                    if p.len() == 0 || p == current { done = true } else { current = p }
+                }
+                .Err(_) => done = true,
             }
         }
-        .Err(_) => {},
+    }
+    let i = missing.len()
+    while i > 0 {
+        i -= 1
+        try { std.sys.Fs.create_dir_mode(missing[i], DIR_MODE)? } catch { e => fail wrap_io(e) }
     }
 }
 
@@ -60,8 +75,7 @@ priv fn ensure_private_dir(path: str) -> () needs { std.sys.Fs } fails { Error }
         check_dir_mode(path)?
         return
     }
-    create_ancestors(path)?
-    try { std.sys.Fs.create_dir_mode(path, DIR_MODE)? } catch { e => fail wrap_io(e) }
+    create_private_chain(path)?
 }
 
 priv fn home_data_share() -> str needs { std.sys.Env } fails { Error } {
@@ -104,6 +118,17 @@ pub fn save(path: str, session: Session) -> () needs { std.sys.Fs } fails { Erro
         }
     }
     try { std.sys.AtomicFile.commit(move f)? } catch { e => fail wrap_io(e) }
+}
+
+pub fn load_or_empty(path: str) -> Session needs { std.sys.Fs } fails { Error } {
+    let present = match try { std.sys.Fs.lstat(path)? } {
+        .Ok(_) => true,
+        .Err(_) => try { std.sys.Fs.exists(path)? } catch { e => fail wrap_io(e) },
+    }
+    if !present {
+        return Session { entries: [] }
+    }
+    load(path)?
 }
 
 pub fn load(path: str) -> Session needs { std.sys.Fs } fails { Error } {
