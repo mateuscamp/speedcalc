@@ -1,0 +1,134 @@
+namespace calc.session
+
+// Sessão persistível (ADR-0003/AGENTS.md): histórico em JSON, arquivo privado
+// 0600 e diretório 0700. Leitura com teto de bytes e validação de tipos.
+
+@derive(Eq, Show, std.Json)
+pub struct HistoryEntry {
+    pub expression: str,
+    pub result: str,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Session {
+    pub entries: Vec<HistoryEntry> = Vec.new<HistoryEntry>(),
+}
+
+@derive(Show)
+pub enum Error {
+    Io { error: std.sys.IoError },
+    Json { error: std.json.Bad },
+    InvalidUtf8,
+    InvalidPath { path: str },
+    UnsafePermissions { path: str, mode: u32 },
+    TooLarge { bytes: u64 },
+}
+
+pub const MAX_SESSION_BYTES: u64 = 1_048_576
+pub const FILE_MODE: u32 = 0o600
+pub const DIR_MODE: u32 = 0o700
+
+priv fn wrap_io(e: std.sys.IoError) -> Error {
+    Error.Io { error: e.clone() }
+}
+
+priv fn check_dir_mode(path: str) -> () needs { std.sys.Fs } fails { Error } {
+    let st = try { std.sys.Fs.lstat(path)? } catch { e => fail wrap_io(e) }
+    if !(st.kind is .Dir) {
+        fail Error.InvalidPath { path: path.clone() }
+    }
+    if (st.mode & 0o077u16) != 0u16 {
+        fail Error.UnsafePermissions { path: path.clone(), mode: st.mode.to_u32() }
+    }
+}
+
+priv fn create_ancestors(path: str) -> () needs { std.sys.Fs } fails { Error } {
+    let r = try { std.path.parent(path)? }
+    match r {
+        .Ok(p) => {
+            if p.len() > 0 && p != path {
+                try { std.sys.Fs.make_dir_all(p)? } catch { e => fail wrap_io(e) }
+            }
+        }
+        .Err(_) => {},
+    }
+}
+
+priv fn ensure_private_dir(path: str) -> () needs { std.sys.Fs } fails { Error } {
+    let exists = try { std.sys.Fs.exists(path)? } catch { e => fail wrap_io(e) }
+    if exists {
+        check_dir_mode(path)?
+        return
+    }
+    create_ancestors(path)?
+    try { std.sys.Fs.create_dir_mode(path, DIR_MODE)? } catch { e => fail wrap_io(e) }
+}
+
+priv fn home_data_share() -> str needs { std.sys.Env } fails { Error } {
+    match std.sys.home_dir() {
+        .Some(h) => if h.starts_with("/") {
+            std.path.join(std.path.join(h, ".local"), "share")
+        } else {
+            fail Error.InvalidPath { path: "HOME" }
+        },
+        .None => fail Error.InvalidPath { path: "HOME" },
+    }
+}
+
+pub fn default_file() -> str needs { std.sys.Env } fails { Error } {
+    let data_home = match std.sys.Env.var_non_empty("XDG_DATA_HOME") {
+        .Some(v) => if v.starts_with("/") { v } else { home_data_share()? },
+        .None => home_data_share()?,
+    }
+    std.path.join(std.path.join(data_home, "speedcalc"), "session.json")
+}
+
+pub fn save(path: str, session: Session) -> () needs { std.sys.Fs } fails { Error } {
+    let parent = match try { std.path.parent(path)? } {
+        .Ok(p) => p,
+        .Err(_) => fail Error.InvalidPath { path: path.clone() },
+    }
+    ensure_private_dir(parent)?
+    let json = std.json.encode(session)
+    let bytes = std.bytes.of_str(json)
+    if bytes.len() > MAX_SESSION_BYTES {
+        fail Error.TooLarge { bytes: bytes.len() }
+    }
+    let f = try { std.sys.AtomicFile.create(path, FILE_MODE)? } catch { e => fail wrap_io(e) }
+    try {
+        std.sys.AtomicFile.write_all(f, bytes)?
+    } catch {
+        e => {
+            std.sys.AtomicFile.abort(move f)
+            fail wrap_io(e)
+        }
+    }
+    try { std.sys.AtomicFile.commit(move f)? } catch { e => fail wrap_io(e) }
+}
+
+pub fn load(path: str) -> Session needs { std.sys.Fs } fails { Error } {
+    let parent = match try { std.path.parent(path)? } {
+        .Ok(p) => p,
+        .Err(_) => fail Error.InvalidPath { path: path.clone() },
+    }
+    check_dir_mode(parent)?
+    let fd = try { std.sys.Fs.open(path, .ReadNonBlockNoFollow)? } catch { e => fail wrap_io(e) }
+    defer std.sys.close_quiet(move fd)
+    let st = try { std.sys.Fs.stat_fd(fd)? } catch { e => fail wrap_io(e) }
+    if !(st.kind is .File) {
+        fail Error.InvalidPath { path: path.clone() }
+    }
+    if (st.mode & 0o077u16) != 0u16 {
+        fail Error.UnsafePermissions { path: path.clone(), mode: st.mode.to_u32() }
+    }
+    let bytes = try { std.sys.Fs.read_regular_bounded_fd(fd, MAX_SESSION_BYTES)? } catch { e => fail wrap_io(e) }
+    let text = match try { bytes.to_str()? } {
+        .Ok(t) => t,
+        .Err(_) => fail Error.InvalidUtf8,
+    }
+    let decoded = try { std.json.decode<Session>(text)? }
+    match decoded {
+        .Ok(s) => s,
+        .Err(e) => fail Error.Json { error: e },
+    }
+}

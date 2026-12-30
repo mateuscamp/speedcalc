@@ -228,3 +228,92 @@ test "parse_prec clamps precision to MAX_DIGITS (A-2)" {
     assert d.to_str().len() == 251
     assert Decimal.parse_prec(text, calc.number.MAX_DIGITS)?.to_str() == d.to_str()
 }
+
+test "far-apart operands round to the larger without padding (RE-3)" {
+    let big = Decimal.parse("1e100000")?
+    let one = Decimal.parse("1")?
+    let tiny = Decimal.parse("1e-100000")?
+    assert big.add(one)?.to_str() == "1e100000"
+    assert big.sub(one)?.to_str() == "1e100000"
+    assert big.add(tiny)?.to_str() == "1e100000"
+    assert big.sub(tiny)?.to_str() == "1e100000"
+    assert big.negated().add(one)?.to_str() == "-1e100000"
+}
+
+test "rem with huge exponent gap returns Overflow instead of padding (RE-3)" {
+    let a = Decimal.parse("1e100000")?
+    let b = Decimal.parse("7")?
+    let r = try { a.rem(b)? }
+    match r {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Overflow,
+    }
+    let small = Decimal.parse("1e100")?
+    assert small.rem(b)?.to_str() == "4"
+}
+
+test "far-apart add works when larger has more than DEFAULT_PREC digits (RC-1)" {
+    let text = "1.234567890123456789012345678901234567890123456789012345678901e100000"
+    let big = Decimal.parse_prec(text, 250)?
+    let one = Decimal.parse("1")?
+    let sum = big.add(one)?
+    assert sum.to_str() == Decimal.parse_prec(text, 50)?.to_str()
+    let diff = big.sub(one)?
+    assert diff.to_str() == Decimal.parse_prec(text, 50)?.to_str()
+    let tiny = Decimal.parse("1e-100000")?
+    assert big.add(tiny)?.to_str() == big.round_prec(50)?.to_str()
+}
+
+test "to_str counts the sign in MAX_FORMAT_CHARS (RE-4)" {
+    assert Decimal.parse("1e4095")?.to_str().len() == 4096
+    assert Decimal.parse("-1e4095")?.to_str() == "-1e4095"
+    assert Decimal.parse("1e4096")?.to_str() == "1e4096"
+}
+
+test "far-apart exact tie respects sign and half-even (RE-3)" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("1.")
+    let i: u64 = 0
+    while i < 48 {
+        b.push_str("0")
+        i += 1
+    }
+    b.push_str("25")
+    let tie = Decimal.parse_prec(b.to_str()?, 51)?
+    let small = Decimal.parse("1e-100")?
+    let down_b = std.bytes.Bytes.new()
+    down_b.push_str("1.")
+    let j: u64 = 0
+    while j < 48 {
+        down_b.push_str("0")
+        j += 1
+    }
+    down_b.push_str("2")
+    let down = down_b.to_str()?
+    let up_b = std.bytes.Bytes.new()
+    up_b.push_str("1.")
+    let k: u64 = 0
+    while k < 48 {
+        up_b.push_str("0")
+        k += 1
+    }
+    up_b.push_str("3")
+    let up = up_b.to_str()?
+    assert tie.round_prec(50)?.to_str() == down
+    assert tie.add(small)?.to_str() == up
+    assert tie.sub(small)?.to_str() == down
+    assert tie.negated().add(small)?.to_str() == "-${down}"
+    assert tie.negated().sub(small)?.to_str() == "-${up}"
+}
+
+test "rem enforces MAX_ALIGN_GAP boundary (RE-3)" {
+    let seven = Decimal.parse("7")?
+    let edge = Decimal.parse("1e1024")?
+    assert edge.rem(seven)?.to_str() == "4"
+    let over = Decimal.parse("1e1025")?
+    let r = try { over.rem(seven)? }
+    match r {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Overflow,
+    }
+}

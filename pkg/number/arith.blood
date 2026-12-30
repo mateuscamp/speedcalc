@@ -86,6 +86,43 @@ pub fn Decimal.sub(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
     add_prec(a, b.negated(), DEFAULT_PREC)?
 }
 
+priv fn exact_tie(big: Decimal, prec: u64) -> bool {
+    let p = if prec == 0 { 1 } else { prec }
+    if big.digits.len() <= p {
+        return false
+    }
+    let i = p
+    while i < big.digits.len() {
+        let want: u8 = if i == p { 5u8 } else { 0u8 }
+        if big.digits[i] != want {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+priv fn round_tie(big: Decimal, prec: u64, up: bool) -> Decimal fails { CalcError } {
+    let p = if prec == 0 { 1 } else { prec }
+    let dropped = big.digits.len() - p
+    let digits = big.digits.clone()
+    digits.truncate(p)
+    if up {
+        digits = inc_digits(digits)
+    }
+    let exp = big.exp + dropped.to_i64()
+    ensure_exp((Decimal { neg: big.neg, digits, exp }).normalize())?
+}
+
+// RE-3: o menor está inteiro abaixo do último dígito do maior. Só um empate
+// exato (5000... no primeiro descartado) muda com o sinal do menor.
+priv fn add_far(big: Decimal, small: Decimal, prec: u64) -> Decimal fails { CalcError } {
+    if exact_tie(big, prec) {
+        return round_tie(big, prec, big.neg == small.neg)?
+    }
+    big.round_prec(prec)?
+}
+
 priv fn add_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal fails { CalcError } {
     if a.is_zero() {
         return b.round_prec(prec)?
@@ -93,7 +130,17 @@ priv fn add_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal fails { CalcError
     if b.is_zero() {
         return a.round_prec(prec)?
     }
+    let top_a = a.exp + a.digits.len().to_i64() - 1
+    let top_b = b.exp + b.digits.len().to_i64() - 1
+    let lim = prec.to_i64() + 2
+    if top_a - top_b >= lim && top_b < a.exp {
+        return add_far(a, b, prec)?
+    }
+    if top_b - top_a >= lim && top_a < b.exp {
+        return add_far(b, a, prec)?
+    }
     let e = std.num.min(a.exp, b.exp)
+    ensure_gap(a.exp - e, b.exp - e)?
     let da = pad_right(a.digits, (a.exp - e).to_u64())
     let db = pad_right(b.digits, (b.exp - e).to_u64())
     if a.neg == b.neg {
@@ -209,6 +256,7 @@ pub fn Decimal.rem(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
         return Decimal.zero()
     }
     let e = std.num.min(a.exp, b.exp)
+    ensure_gap(a.exp - e, b.exp - e)?
     let da = pad_right(a.digits, (a.exp - e).to_u64())
     let db = pad_right(b.digits, (b.exp - e).to_u64())
     let rdigits = mod_digits(da, db)

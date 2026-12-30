@@ -8,20 +8,22 @@ Toolchain: Blood 0.0.26 (`blood guide list` para os tópicos).
 
 | Recurso do Blood | Onde será exercitado | Teste | Status |
 |---|---|---|---|
-| Tipos explícitos, `let` mutável, inferência local | `pkg/number/decimal.blood`, `arith.blood` | `decimal_tests.blood` (17 testes) | coberto |
+| Tipos explícitos, `let` mutável, inferência local | `pkg/number/decimal.blood`, `arith.blood` | `decimal_tests.blood` (23 testes) | coberto |
 | `struct`/`enum` + `@derive(Copy, Eq, Show)` + `match` exaustivo | `Decimal`/`CalcError`, AST/`ParseError`, `match` sobre AST e operadores em `calc.eval` | `decimal_tests.blood`, `expr_tests.blood`, `eval_tests.blood` | coberto |
 | `Option`/`Result`, `?`, `??`, `try`/`catch`, `fail` tipado | `calc.number` e `calc.expr` (`ParseError` tipado com posição) | testes de `DivByZero`, `Malformed`, `Overflow`, erros de parse e `Option` em `error_of` | coberto |
-| `needs`/`fails`/`provide` (efeitos e camadas de teste) | `calc.number`/`expr`/`eval` (`fails`/`?`), `calc.ui.main` (`provide` do host TUI); `calc.session` (Fs) e `MemFs` pendentes | erros tipados nos 3 pacotes; `provide` só compila no main | parcial |
+| `needs`/`fails`/`provide` (efeitos e camadas de teste) | `calc.number`/`expr`/`eval` (`fails`/`?`), `calc.ui.main` (`provide` TUI), `calc.session` (`needs { Fs, Env }` + testes `provide { Host, Env.Fixed }`) | `session_tests.blood` (permissões, `default_file`) + erros tipados | coberto (`MemFs` na linha de TempDir) |
 | `caps` e manifesto de pacote/workspace | `workspace.blood`, `pkg/*/package.blood` | `tools/check_architecture.sh` no `make check` | coberto |
-| Ownership: `view`, `move`, `mut` no call site, `defer`/`errdefer` | `pkg/number` (`mut` em `Bytes`, parâmetros read, retornos owned) | suíte | parcial (falta `move`/`defer`) |
+| Ownership: `view`, `move`, `mut` no call site, `defer`/`errdefer` | `pkg/number`, `pkg/session` (`move f`, `defer close_quiet/close`) | suíte | coberto |
+| Persistência atômica e permissões (`AtomicFile`, `Fs.lstat`/`stat_fd`/`open(NoFollow)`/`read_regular_bounded_fd`/`create_dir_mode`/`make_dir_all`; `set_file_mode` em `write_private`) | `pkg/session/session.blood` | `session_tests.blood` (14 testes) | coberto |
+| `std.sys.Env.var_non_empty`/`home_dir`, `std.path.parent`/`join`, XDG | `default_file` em `pkg/session/session.blood` | `default_file honors...` em `session_tests.blood` | coberto |
 | Campos `priv` em `struct` público (encapsulamento) | `Decimal` em `pkg/number/decimal.blood` | acessores em `decimal_tests.blood` (`is_integer`, `integer_abs_bounded`) | coberto |
 | Tipos lineares | `Decimal`/buffers, se aplicável | teste de liberação | planejado |
 | Generics e traits (`T: Ord`, `impl`, operadores via `Eq`/`Ord`) | `Decimal`, comparação, formatação | vetores + propriedades | planejado |
 | Closures e callbacks (`fn` vs closure) | `calc.ui` (closures em `tui.run` e captura mutável no `TestApp.draw`), `pkg/verify` | `ui_tests.blood` (FT); property ainda não | parcial |
 | `Vec`, `Map`, `str`/`view str`, `std.bytes.Bytes`/`Reader` | `Vec<u8>` e `Bytes` em `pkg/number` | `decimal_tests.blood` | parcial (falta `Map`/`Reader`) |
 | `std.bigint.BigInt` e/ou pernas próprias em `Vec` | pernas próprias em `Vec<u8>` em `pkg/number` | 213 vetores de oráculo | coberto (pernas próprias; `BigInt` não usado) |
-| `std.json` encode/decode (`@derive(std.Json)`) | `calc.session` | round-trip de sessão | planejado |
-| `std.r#test.TempDir`/`MemFs`, seeds e fuzz (`blood test --fuzz`) | `calc.number`, `calc.expr` | suíte inteira | planejado |
+| `std.json` encode/decode (`@derive(std.Json)`) | `Session`/`HistoryEntry` em `pkg/session/session.blood` | round-trip e JSON inválido em `session_tests.blood` | coberto |
+| `std.r#test.TempDir`/`MemFs`, seeds e fuzz (`blood test --fuzz`) | `TempDir` em `calc.session` | `session_tests.blood` (permissões) | parcial (`MemFs`/fuzz pendentes) |
 | `pkg/verify` (property, shrinking, replay) | invariantes de `Decimal` e parser | `make check` | planejado |
 | `pkg/tui` (`tui.View`, `TextInputState`, `tui.TestApp`) + teste headless | `calc.ui` | `ui_tests.blood` (FT) | coberto (janela nativa `pkg/ui` adiada por BF-1) |
 | `blood bench` e `@budget`/contadores de alocação | `calc.number` (+, *, /, sqrt) | `make check`/CI | planejado |
@@ -34,6 +36,44 @@ entram se um objetivo específico os pedir em ADR novo.
 
 ## Notas de execução
 
+- **Fatia 6 — `calc.session` + `RE-3` + fumaça TUI (2026-12-30):**
+  `pkg/session` (`calc.session` 0.1.0, `caps: [.Fs, .Env]`): `Session`/
+  `HistoryEntry` com `@derive(Eq, Show, std.Json)`, `save` atômico via
+  `AtomicFile` com modo `0600` e diretório `0700`, `load` com
+  `check_dir_mode` no pai + `open(ReadNonBlockNoFollow)` + `stat_fd` +
+  `read_regular_bounded_fd` (recusa `0644`/pai frouxo com
+  `UnsafePermissions`), teto `MAX_SESSION_BYTES = 1 MiB`, UTF-8 validado e
+  `Error.Json`; `default_file` via `XDG_DATA_HOME` absoluto/HOME absoluto ou
+  `~/.local/share`, recusando valor relativo.
+  `calc.number` 0.1.1: `MAX_ALIGN_GAP = 1024` (`RE-3`): fast path de
+  `add`/`sub` quando |top_a − top_b| ≥ prec+2 e o menor está inteiramente
+  abaixo de `big.exp` — cobre `big` com ≤ ou > prec dígitos: empate exato
+  (`exact_tie`/`round_tie`, half-even conforme sinal) e não-empate
+  arredondam sem padding (`1e100000 ± 1/1e-100000` → `±1e100000`; conferido em teste ad hoc com
+  Python `decimal` — não persistido como vetor do oráculo); `rem` recusa gap > 1024 com `Overflow` em vez de
+  materializar até 200k dígitos (`1e100000 % 7` → `Overflow`; `1e100 % 7` →
+  `4`; borda 1024/1025 testada). `to_str` conta o sinal no
+  `MAX_FORMAT_CHARS`.
+  Testes: 38→58 (number 23, expr 9, eval 9, session 14, ui 3). Tempos
+  medidos (1 linha mudada): `blood check` 55 ms; `blood test` 363 ms.
+  Correções da revisão de código: `RC-1` (add far com big>prec e empate
+  exato), `RC-2` (`Error.TooLarge` em `save`), `RC-3` (ancestrais +
+  `make_dir_all` e folha `0700`), `RC-4` (`XDG_DATA_HOME` relativo
+  ignorado), `RC-5` (testes de `default_file`, teto, UTF-8, tipo JSON),
+  `RC-6` (estes tempos), `RC-7` (checklist/ownership), `RC-8`
+  (`base`→`data_home`). Revisão de engenharia: `RE-1` (load valida pai e
+  abre com `NoFollow`/`stat_fd`/`read_regular_bounded_fd`), `RE-2` (`HOME`
+  relativo recusado), `RE-3` (testes de empate/sinal e borda do gap
+  1024/1025), `RE-4` (sinal no limite de formatação), `RE-5` (notas).
+  `code-audit`: `A-1` teste de symlink final/pai adicionado (mutação
+  `ReadNonBlockNoFollow`→`ReadNonBlock` derruba o teste); `A-2` declarado:
+  os testes de valor de `add` distante também passam na base (o defeito era
+  custo de padding, não valor; borda 51/52 não é observável por valor; 182
+  casos ad hoc contra Python `decimal` passaram); `A-3` contagem 17→23
+  corrigida; `A-4` nota ajustada (conferência ad hoc, não persistida como
+  vetor do oráculo).
+  Fumaça manual da TUI via pty (`script -qec 'blood run calc.ui.main'`,
+  digitando `1+2*3` + Enter): tela mostrou `1+2*3 = 7` e saiu 0 com Ctrl-C.
 - **Fatia 5 — correção dos achados da revisão (2026-12-30):** `RC-1/2/3`,
   `RE-1/2/5/6/7` corrigidos com testes de regressão (23→35 testes; depois
   A-2 fechou lacunas: 38 testes no total — number 17, expr 9, eval 9, UI 3).

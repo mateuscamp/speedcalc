@@ -11,6 +11,7 @@ pub const DEFAULT_PREC: u64 = 50
 pub const MAX_EXP: i64 = 100_000
 pub const MAX_DIGITS: u64 = 250
 pub const MAX_FORMAT_CHARS: i64 = 4096
+pub const MAX_ALIGN_GAP: i64 = 1024
 
 pub struct Decimal {
     priv neg: bool,
@@ -73,6 +74,13 @@ priv fn ensure_exp(d: Decimal) -> Decimal fails { CalcError } {
         fail .Overflow
     }
     d.clone()
+}
+
+// RE-3: alinhamento por expoente não pode materializar gaps arbitrários.
+priv fn ensure_gap(gap_a: i64, gap_b: i64) -> () fails { CalcError } {
+    if gap_a > MAX_ALIGN_GAP || gap_b > MAX_ALIGN_GAP {
+        fail .Overflow
+    }
 }
 
 priv fn strip_leading(v: Vec<u8>) -> Vec<u8> {
@@ -318,7 +326,8 @@ pub fn Decimal.to_str(d: Decimal) -> str {
         out.push_byte(45u8)
     }
     let point = n.to_i64() + d.exp
-    let plain_len = if d.exp >= 0 {
+    let sign_len: i64 = if d.neg { 1 } else { 0 }
+    let plain_len = sign_len + if d.exp >= 0 {
         n.to_i64() + d.exp
     } else if point > 0 {
         n.to_i64() + 1
