@@ -16,6 +16,9 @@ make_case() {
 
 expect_green() {
     make_case "$1"
+    if [ "${2:-}" != "" ]; then
+        eval "$2"
+    fi
     if ! sh "$WORK/$1/tools/check_architecture.sh" >"$WORK/$1/out" 2>"$WORK/$1/err"; then
         echo "SELFTEST: caso $1 deveria passar" >&2
         cat "$WORK/$1/err" >&2
@@ -40,6 +43,34 @@ expect_red dep_forbidden '
 
 expect_red dep_cycle '
     printf "Package {\n    name: \"calc.number\"\n    caps: []\n    deps: [Dep { name: \"calc.expr\" }]\n}\n" \
+        > "$dir/pkg/number/package.blood"'
+
+expect_red verify_as_dep '
+    printf "Package {\n    name: \"calc.number\"\n    caps: []\n    deps: [Dep { name: \"verify\", source: .Blood }]\n}\n" \
+        > "$dir/pkg/number/package.blood"'
+
+expect_red test_dep_forbidden '
+    printf "Package {\n    name: \"calc.number\"\n    caps: []\n    test_deps: [Dep { name: \"calc.eval\" }]\n}\n" \
+        > "$dir/pkg/number/package.blood"'
+
+expect_red dep_space_before_colon '
+    printf "Package {\n    name: \"calc.number\"\n    caps: []\n    deps: [Dep { name : \"calc.ui\" }]\n}\n" \
+        > "$dir/pkg/number/package.blood"'
+
+expect_red test_dep_non_official_source '
+    printf "Package {\n    name: \"calc.number\"\n    caps: []\n    test_deps: [Dep { name: \"verify\", source: .Path { path: \"../fake\" } }]\n}\n" \
+        > "$dir/pkg/number/package.blood"'
+
+expect_green test_deps_comment_bracket '
+    printf "Package {\n    name: \"calc.number\"\n    caps: []\n    // comentario com ] e // dentro\n    test_deps: [Dep { name: \"verify\", source: .Blood }]\n}\n" \
+        > "$dir/pkg/number/package.blood"'
+
+expect_red test_dep_nested_brackets '
+    printf "Package {\n    name: \"calc.number\"\n    caps: []\n    test_deps: [Dep { name: \"verify\", source: .Blood }, Dep { name: \"calc.eval\", caps: [] }]\n}\n" \
+        > "$dir/pkg/number/package.blood"'
+
+expect_green test_deps_nested_brackets_green '
+    printf "Package {\n    name: \"calc.number\"\n    caps: []\n    test_deps: [Dep { name: \"verify\", source: .Blood, caps: [] }]\n}\n" \
         > "$dir/pkg/number/package.blood"'
 
 expect_red ffi_in_number '
@@ -84,4 +115,4 @@ expect_red fn_too_long '
 expect_red extern_service_in_code '
     printf "\nextern service X { fn f() -> u64 = \"f\" }\n" >> "$dir/pkg/expr/ast.blood"'
 
-echo "SELFTEST ok: 12 casos (1 verde + 11 violacoes reprovadas)"
+echo "SELFTEST ok: 19 casos (3 verdes + 16 violacoes reprovadas)"

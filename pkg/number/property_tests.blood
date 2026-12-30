@@ -1,0 +1,313 @@
+namespace calc.number
+
+// Property tests de calc.number com pkg/verify (ADR-0002/0003): round-trip
+// com valor esperado, leis algébricas, sqrt(x^2), recorrência do fatorial e
+// shrinking/replay.
+
+priv struct GenDecimal {
+    text: str,
+    neg: bool,
+    digits: Vec<u8>,
+    exp: i64,
+    is_zero: bool,
+}
+
+test "property: parse/format round trip" {
+    verify.property(name: "decimal_round_trip", seed: 20261230u64, trials: 200u64) { mut t =>
+        let case = gen_wide_case(mut t)
+        match try { round_trip_ok(case)? } {
+            .Ok(ok) => ok,
+            .Err(_) => false,
+        }
+    }
+}
+
+test "property: add and mul are commutative" {
+    verify.property(name: "decimal_commute", seed: 20261231u64, trials: 150u64) { mut t =>
+        let a_text = gen_wide_case(mut t).text
+        let b_text = gen_wide_case(mut t).text
+        match try { commute_ok(a_text, b_text)? } {
+            .Ok(ok) => ok,
+            .Err(_) => false,
+        }
+    }
+}
+
+test "property: (a + b) - b returns a" {
+    verify.property(name: "decimal_cancel", seed: 20261232u64, trials: 150u64) { mut t =>
+        let a_text = gen_small_text(mut t)
+        let b_text = gen_small_text(mut t)
+        match try { cancel_ok(a_text, b_text)? } {
+            .Ok(ok) => ok,
+            .Err(_) => false,
+        }
+    }
+}
+
+test "property: sqrt(x*x) returns |x|" {
+    verify.property(name: "decimal_sqrt_square", seed: 20261233u64, trials: 100u64) { mut t =>
+        let text = gen_small_text(mut t)
+        match try { sqrt_square_ok(text)? } {
+            .Ok(ok) => ok,
+            .Err(_) => false,
+        }
+    }
+}
+
+test "property: factorial(n) equals factorial(n-1)*n" {
+    verify.property(name: "decimal_factorial_recurrence", seed: 20261234u64, trials: 100u64) { mut t =>
+        let n = t.uint_span(0u64, 34u64)
+        match try { factorial_recurrence_ok(n)? } {
+            .Ok(ok) => ok,
+            .Err(_) => false,
+        }
+    }
+}
+
+test "verify replay reproduces shrunk failure" {
+    let p: verify.Proof<()> = verify.check(name: "shrink_demo", seed: 7u64, trials: 64u64, shrink_replays: 32u64) { mut t =>
+        t.uint_span(0u64, 100u64) < 10u64
+    }
+    let tok = match p.token() {
+        .Some(t) => t,
+        .None => "",
+    }
+    assert tok.starts_with("bt1_")
+    match p {
+        verify.Proof.Violated { witness: verify.Witness.Tape { witness: w }, .. } => {
+            assert w.shrink.replays > 0u64
+            assert w.shrink.draws_after <= w.shrink.draws_before
+        }
+        _ => assert false,
+    }
+    let seen: u64 = 0u64
+    let again: verify.Proof<()> = verify.check(name: "shrink_demo", replay: tok) { mut t =>
+        seen = t.uint_span(0u64, 100u64)
+        seen < 10u64
+    }
+    assert seen == 10u64
+    match again {
+        verify.Proof.Violated { .. } => {},
+        _ => assert false,
+    }
+}
+
+priv fn digits_text(digits: Vec<u8>) -> str {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < digits.len() {
+        b.push_byte(digits[i] + 48u8)
+        i += 1
+    }
+    b.to_str() ?? "0"
+}
+
+priv fn gen_zero_case(mut t: std.Tape) -> GenDecimal {
+    let text = match t.pick(4u64) {
+        0u64 => "0",
+        1u64 => "0.000",
+        2u64 => "-0e5",
+        _ => "+0.0",
+    }
+    GenDecimal { text: text, neg: false, digits: Vec.new<u8>(), exp: 0, is_zero: true }
+}
+
+priv fn gen_wide_case(mut t: std.Tape) -> GenDecimal {
+    if t.pick(10u64) == 0u64 {
+        return gen_zero_case(mut t)
+    }
+    let n = t.uint_span(1u64, 70u64)
+    let digits = Vec.with_capacity<u8>(n)
+    digits.push(t.uint_span(1u64, 9u64).to_u8())
+    let i: u64 = 1
+    while i < n {
+        digits.push(t.pick(10u64).to_u8())
+        i += 1
+    }
+    let neg = t.draw<bool>()
+    let sign = if neg { "-" } else if t.draw<bool>() { "+" } else { "" }
+    let ds = digits_text(digits)
+    let built = wide_text_and_exp(mut t, sign, ds, n)
+    GenDecimal {
+        text: built.0,
+        neg: neg,
+        digits: digits.clone(),
+        exp: built.1,
+        is_zero: false,
+    }
+}
+
+priv fn wide_text_and_exp(mut t: std.Tape, sign: str, ds: str, n: u64) -> (str, i64) {
+    let style = if n == 1u64 {
+        if t.draw<bool>() { 0u64 } else { 2u64 }
+    } else {
+        t.pick(3u64)
+    }
+    if style == 0u64 {
+        return ("${sign}${ds}", 0i64)
+    }
+    if style == 1u64 {
+        let k = t.uint_span(1u64, n - 1u64)
+        let pos = n - k
+        return ("${sign}${ds[0u64..pos]}.${ds[pos..n]}", -k.to_i64())
+    }
+    let e = t.uint_span(0u64, 30u64)
+    let eneg = t.draw<bool>()
+    let marker = if t.draw<bool>() { "E" } else { "e" }
+    let sign_e = if eneg { "-" } else if t.draw<bool>() { "+" } else { "" }
+    let exp = if eneg { -e.to_i64() } else { e.to_i64() }
+    ("${sign}${ds}${marker}${sign_e}${e}", exp)
+}
+
+priv fn gen_small_text(mut t: std.Tape) -> str {
+    if t.pick(10u64) == 0u64 {
+        return if t.pick(2u64) == 0u64 { "0" } else { "0.000" }
+    }
+    let n = t.uint_span(1u64, 12u64)
+    let digits = std.bytes.Bytes.new()
+    digits.push_u64(t.uint_span(1u64, 9u64))
+    let i: u64 = 1
+    while i < n {
+        digits.push_u64(t.pick(10u64))
+        i += 1
+    }
+    let ds = digits.to_str() ?? "0"
+    let out = std.bytes.Bytes.new()
+    if t.draw<bool>() {
+        out.push_byte(45u8)
+    }
+    if t.pick(2u64) == 0u64 {
+        append_plain(mut out, ds, mut t)
+    } else {
+        out.push_str(ds)
+        let e = t.uint_span(0u64, 6u64)
+        if e > 0u64 {
+            out.push_byte(101u8)
+            if t.draw<bool>() {
+                out.push_byte(45u8)
+            }
+            out.push_u64(e)
+        }
+    }
+    out.to_str() ?? "0"
+}
+
+priv fn append_plain(mut out: std.bytes.Bytes, ds: str, mut t: std.Tape) {
+    let n = ds.len()
+    if n > 1u64 {
+        let k = t.uint_span(1u64, n - 1u64)
+        let pos = n - k
+        out.push_str(ds[0u64..pos])
+        out.push_byte(46u8)
+        out.push_str(ds[pos..n])
+    } else {
+        out.push_str(ds)
+    }
+}
+
+priv fn prop_round_up(digits: Vec<u8>, p: u64) -> bool {
+    let first = digits[p]
+    if first > 5u8 {
+        return true
+    }
+    if first < 5u8 {
+        return false
+    }
+    let j = p + 1u64
+    while j < digits.len() {
+        if digits[j] != 0u8 {
+            return true
+        }
+        j += 1
+    }
+    (digits[p - 1u64] % 2u8) == 1u8
+}
+
+priv fn prop_inc_msd(prefix: Vec<u8>) -> Vec<u8> {
+    let out = prefix.clone()
+    let k = out.len()
+    let carry = true
+    while k > 0 && carry {
+        k -= 1
+        if out[k] < 9u8 {
+            out[k] = out[k] + 1u8
+            carry = false
+        } else {
+            out[k] = 0u8
+        }
+    }
+    if !carry {
+        return out
+    }
+    let nd = Vec.with_capacity(out.len() + 1u64)
+    nd.push(1u8)
+    let z: u64 = 0
+    while z < out.len() {
+        nd.push(0u8)
+        z += 1
+    }
+    nd
+}
+
+priv fn expected_decimal(case: GenDecimal) -> Decimal {
+    if case.is_zero {
+        return Decimal.zero()
+    }
+    let n = case.digits.len()
+    if n <= DEFAULT_PREC {
+        return Decimal { neg: case.neg, digits: case.digits.clone(), exp: case.exp }.normalize()
+    }
+    let dropped = n - DEFAULT_PREC
+    let prefix = Vec.with_capacity<u8>(DEFAULT_PREC)
+    let i: u64 = 0
+    while i < DEFAULT_PREC {
+        prefix.push(case.digits[i])
+        i += 1
+    }
+    let rounded = if prop_round_up(case.digits, DEFAULT_PREC) {
+        prop_inc_msd(prefix)
+    } else {
+        prefix
+    }
+    let exp = case.exp + dropped.to_i64()
+    Decimal { neg: case.neg, digits: rounded, exp: exp }.normalize()
+}
+
+priv fn round_trip_ok(case: GenDecimal) -> bool fails { CalcError } {
+    let d = Decimal.parse(case.text)?
+    let expected = expected_decimal(case)
+    let shown = d.to_str()
+    let again = Decimal.parse(shown)?
+    again.to_str() == shown && shown == expected.to_str()
+}
+
+priv fn commute_ok(a_text: str, b_text: str) -> bool fails { CalcError } {
+    let a = Decimal.parse(a_text)?
+    let b = Decimal.parse(b_text)?
+    a.add(b)?.to_str() == b.add(a)?.to_str()
+        && a.mul(b)?.to_str() == b.mul(a)?.to_str()
+}
+
+priv fn cancel_ok(a_text: str, b_text: str) -> bool fails { CalcError } {
+    let a = Decimal.parse(a_text)?
+    let b = Decimal.parse(b_text)?
+    let back = a.add(b)?.sub(b)?
+    back.to_str() == a.to_str()
+}
+
+priv fn sqrt_square_ok(text: str) -> bool fails { CalcError } {
+    let a = Decimal.parse(text)?
+    let x = if a.is_negative() { a.negated() } else { a }
+    x.mul(x)?.sqrt()?.to_str() == x.to_str()
+}
+
+priv fn factorial_recurrence_ok(n: u64) -> bool fails { CalcError } {
+    let d = Decimal.parse("${n}")?
+    let f = d.factorial()?
+    if n == 0u64 {
+        return f.to_str() == "1"
+    }
+    let prev_n = n - 1u64
+    let prev = Decimal.parse("${prev_n}")?.factorial()?
+    f.to_str() == prev.mul(d)?.to_str()
+}
