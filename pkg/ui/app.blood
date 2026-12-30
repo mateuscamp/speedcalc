@@ -74,7 +74,9 @@ priv fn error_message(e: calc.eval.Error) -> str {
         .Overflow => "fora do limite",
         .UnknownVariable { name } => "variável desconhecida: $name",
         .ExponentNotInteger => "expoente precisa ser inteiro",
+        .Domain => "fora do domínio",
         .DepthExceeded => "expressão muito profunda",
+        .TooManyCalls => "muitas chamadas na expressão",
         .Unsupported => "operação não suportada",
     }
 }

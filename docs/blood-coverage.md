@@ -21,11 +21,12 @@ Toolchain: Blood 0.0.26 (`blood guide list` para os tópicos).
 | Generics e traits (`T: Ord`, `impl`, operadores via `Eq`/`Ord`) | `Decimal`, comparação, formatação | vetores + propriedades | planejado |
 | Closures e callbacks (`fn` vs closure) | `calc.ui` (closures em `tui.run` e captura mutável no `TestApp.draw`), `pkg/verify` | `ui_tests.blood` (FT); property ainda não | parcial |
 | `Vec`, `Map`, `str`/`view str`, `std.bytes.Bytes`/`Reader` | `Vec<u8>` e `Bytes` em `pkg/number` | `decimal_tests.blood` | parcial (falta `Map`/`Reader`) |
-| `std.bigint.BigInt` e/ou pernas próprias em `Vec` | pernas próprias em `Vec<u8>` em `pkg/number` | 213 vetores de oráculo | coberto (pernas próprias; `BigInt` não usado) |
+| `std.num`/`std.i64` (`min`/`max`, `div_floor`) e casts inteiros (`to_u64`/`to_i64`/`to_u8`/`to_u32`) | `calc.number` (`sqrt_seed`, `factorial`, limites), `calc.session` | vetores + suíte | coberto |
+| `std.bigint.BigInt` e/ou pernas próprias em `Vec` | pernas próprias em `Vec<u8>` em `pkg/number` | 313 vetores de oráculo | coberto (pernas próprias; `BigInt` não usado) |
 | `std.json` encode/decode (`@derive(std.Json)`) | `Session`/`HistoryEntry` em `pkg/session/session.blood` | round-trip e JSON inválido em `session_tests.blood` | coberto |
 | `std.r#test.TempDir`/`MemFs`, seeds e fuzz (`blood test --fuzz`) | `TempDir` em `calc.session` | `session_tests.blood` (permissões) | parcial (`MemFs`/fuzz pendentes) |
 | `pkg/verify` (property, shrinking, replay) | invariantes de `Decimal` e parser | `make check` | planejado |
-| `pkg/tui` (`tui.View`, `TextInputState`, `tui.TestApp`) + teste headless | `calc.ui` | `ui_tests.blood` (16 testes, FT) | coberto (janela nativa `pkg/ui` adiada por BF-1) |
+| `pkg/tui` (`tui.View`, `TextInputState`, `tui.TestApp`) + teste headless | `calc.ui` | `ui_tests.blood` (18 testes, FT) | coberto (janela nativa `pkg/ui` adiada por BF-1) |
 | `blood bench` e `@budget`/contadores de alocação | `calc.number` (+, *, /, sqrt) | `make check`/CI | planejado |
 | Diagnósticos: `blood check`, `lint`, `map`, `show`, `profile` | relatório de cada fatia | revisão | planejado |
 | Mensagens de erro do compilador (legibilidade do diagnóstico) | diário de atrito | revisão | planejado |
@@ -36,6 +37,27 @@ entram se um objetivo específico os pedir em ADR novo.
 
 ## Notas de execução
 
+- **Fatia 8 — `sqrt`, fatorial e funções no `calc.eval` (2026-12-30):**
+  `calc.number` 0.2.0: `Decimal.sqrt` (Newton com seed pelo expoente, precisão
+  de trabalho 140 = 90 dígitos de guarda, 12 iterações, round half-even a 50;
+  negativo -> `CalcError.Domain`) e `Decimal.factorial` (`MAX_FACTORIAL = 1000`,
+  dígitos exatos em `Vec<u8>` e `round_prec` a 50; negativo/fração -> `Domain`,
+  >1000 -> `Overflow`). Oráculo Python 3.14.10 `decimal`: gerador ganhou
+  `sqrt` (14 fixos + 36 aleatórios) e `factorial` (14 fixos + 36 aleatórios);
+  213→313 vetores (os 213 antigos intactos). Testes em arquivos irmãos
+  `sqrt_tests.blood` e `factorial_tests.blood` (bordas `1e±100000`, entrada de
+  250 dígitos via `parse_prec`, fatorial de inteiro gigante -> `Overflow`,
+  `0! = 1`). `calc.eval` 0.2.0: chamadas `sqrt(x)`/`factorial(x)` (aridade 1;
+  outro nome/aridade -> `Unsupported`), `Error.Domain` mapeado de
+  `CalcError.Domain`, e teto `MAX_EVAL_CALLS = 16` por expressão (chamada 17
+  falha `Error.TooManyCalls` antes de avaliar o argumento — fecha o DoS
+  `RE-1` de centenas de `sqrt` em árvore balanceada); `calc.ui` 0.3.0 mapeia
+  "fora do domínio" e "muitas chamadas na expressão". `calc.expr` inalterado
+  (chamadas já existiam). Testes: 74→85 (number 29 = decimal 23 + sqrt 4 +
+  factorial 2, expr 9, eval 12, session 17, ui 18). Tempos medidos (1 linha
+  mudada): `blood check` 25 ms; `blood test` 439 ms. Vermelho no stub: oracle
+  sqrt/fatorial, domínio/limite e builtins falharam por asserção (`0 != 1`
+  etc.); detalhes, revisões e mutações no gate da branch.
 - **Fatia 7 — `calc.session` ↔ `calc.ui` e BF-2 (2026-12-30):**
   `calc.session` 0.2.0 ganhou `load_or_empty` (ausente = sessão vazia;
   symlink pendente vai para `load` e falha `Io`); `save` cria cada diretório

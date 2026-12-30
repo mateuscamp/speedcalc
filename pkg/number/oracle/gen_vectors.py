@@ -8,6 +8,7 @@ Uso: uv run --no-project python pkg/number/oracle/gen_vectors.py \
          > pkg/number/oracle/vectors.blood
 """
 import decimal
+import math
 import random
 import sys
 
@@ -152,6 +153,33 @@ def main():
             else:
                 want = canonical(CTX.divide(da, db))
             rows.append(emit(op, a, b, want))
+    for a in [
+        "0",
+        "1",
+        "2",
+        "4",
+        "9",
+        "0.25",
+        "0.0001",
+        "0.5",
+        "2.5",
+        "100",
+        "1e100",
+        "1e-100",
+        "12345678901234567890123456789012345678901234567890",
+        "99999999999999999999999999999999999999999999999999",
+    ]:
+        rows.append(emit("sqrt", a, "", canonical(CTX.sqrt(parse(a)))))
+    for n in [0, 1, 2, 3, 5, 10, 20, 25, 50, 100, 170, 200, 500, 1000]:
+        rows.append(emit("factorial", str(n), "", canonical(CTX.create_decimal(str(math.factorial(n))))))
+    for _ in range(36):
+        a = rand_num(rng).lstrip("-")
+        if parse(a) == 0:
+            a = "2.5"
+        rows.append(emit("sqrt", a, "", canonical(CTX.sqrt(parse(a)))))
+    for _ in range(36):
+        n = rng.randint(0, 200)
+        rows.append(emit("factorial", str(n), "", canonical(CTX.create_decimal(str(math.factorial(n))))))
     out = []
     out.append("// Gerado por pkg/number/oracle/gen_vectors.py — NÃO EDITAR À MÃO.")
     out.append("// Oráculo: Python 3.14.10 (stdlib decimal), Context(prec=50, ROUND_HALF_EVEN).")

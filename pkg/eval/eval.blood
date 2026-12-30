@@ -11,11 +11,20 @@ namespace calc.eval
     Overflow,
     UnknownVariable { name: str },
     ExponentNotInteger,
+    Domain,
     DepthExceeded,
+    TooManyCalls,
     Unsupported,
 }
 
 pub const MAX_EVAL_DEPTH: u64 = 256
+// RE-1: teto de chamadas de função por expressão (custo de sqrt/factorial).
+pub const MAX_EVAL_CALLS: u64 = 16
+
+@derive(Copy)
+priv struct EvalBudget {
+    calls: u64,
+}
 
 pub struct Environment {
     vars: Map<str, Value>,
@@ -39,7 +48,8 @@ pub fn evaluate_in(source: str, env: Environment) -> Value fails { Error } {
         .Ok(a) => a,
         .Err(e) => fail Error.Parse { at: e.at, kind: e.kind },
     }
-    eval_ast(ast, env, 0)?
+    let budget = EvalBudget { calls: 0 }
+    eval_ast(ast, env, 0, mut budget)?
 }
 
 priv fn map_calc_error(e: calc.number.CalcError) -> Error {
@@ -47,6 +57,7 @@ priv fn map_calc_error(e: calc.number.CalcError) -> Error {
         .Malformed => Error.MalformedNumber,
         .DivByZero => Error.DivByZero,
         .Overflow => Error.Overflow,
+        .Domain => Error.Domain,
     }
 }
 
@@ -118,30 +129,51 @@ priv fn apply_binary(op: calc.expr.BinOp, a: calc.number.Decimal, b: calc.number
     Value { num: d }
 }
 
-priv fn eval_ast(ast: calc.expr.Ast, env: Environment, depth: u64) -> Value fails { Error } {
+priv fn eval_ast(ast: calc.expr.Ast, env: Environment, depth: u64, mut budget: EvalBudget) -> Value fails { Error } {
     if depth > MAX_EVAL_DEPTH {
         fail Error.DepthExceeded
     }
     match ast {
         .Number { text } => Value { num: number_of(text)? },
         .Unary { op, inner } => {
-            let v = eval_ast(inner, env, depth + 1)?
+            let v = eval_ast(inner, env, depth + 1, mut budget)?
             match op {
                 .Neg => Value { num: v.num.negated() },
                 .Pos => v,
             }
         }
         .Binary { op, left, right } => {
-            let a = eval_ast(left, env, depth + 1)?
-            let b = eval_ast(right, env, depth + 1)?
+            let a = eval_ast(left, env, depth + 1, mut budget)?
+            let b = eval_ast(right, env, depth + 1, mut budget)?
             apply_binary(op, a.num, b.num)?
         }
         .Variable { name } => match env.lookup(name) {
             .Some(v) => v,
             .None => fail Error.UnknownVariable { name: name.clone() },
         },
-        .Call { name: _, args: _ } => fail Error.Unsupported,
+        .Call { name, args } => eval_call(name, args, env, depth, mut budget)?,
     }
+}
+
+priv fn eval_call(name: str, args: Vec<calc.expr.Ast>, env: Environment, depth: u64, mut budget: EvalBudget) -> Value fails { Error } {
+    if args.len() != 1 {
+        fail Error.Unsupported
+    }
+    if name != "sqrt" && name != "factorial" {
+        fail Error.Unsupported
+    }
+    budget.calls += 1
+    if budget.calls > MAX_EVAL_CALLS {
+        fail Error.TooManyCalls
+    }
+    let arg = args[0]
+    let v = eval_ast(arg, env, depth + 1, mut budget)?
+    let d = if name == "sqrt" {
+        number_op(try { v.num.sqrt()? })?
+    } else {
+        number_op(try { v.num.factorial()? })?
+    }
+    Value { num: d }
 }
 
 pub fn evaluate(source: str) -> Value fails { Error } {

@@ -222,7 +222,8 @@ editar Blood: `blood check` e `blood test` (ambos sincronizam do disco).
   resultado limitado a `MAX_DIGITS = 250` (mesmo teto do SpeedCrunch) e a
   limites de expoente definidos em `calc.number`;
   operandos que explodem (fatorial, potência, aninhamento de funções) são
-  validados antes de chamar o motor; JSON de sessão tem teto de bytes e tipos
+  validados antes de chamar o motor e cada expressão tem teto de chamadas de
+  função (`MAX_EVAL_CALLS`); JSON de sessão tem teto de bytes e tipos
   verificados antes do parse. Nada de rede/processo (`caps: []`), nenhum
   conteúdo de expressão/resultado em log.
 - Aceito conscientemente: processo com o mesmo UID (degrau 3) e root (degrau 4)

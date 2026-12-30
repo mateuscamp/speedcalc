@@ -1,0 +1,51 @@
+namespace calc.number
+
+test "oracle: factorial matches decimal oracle" {
+    let cases = oracle_cases()
+    let checked: u64 = 0
+    let i: u64 = 0
+    while i < cases.len() {
+        let c = cases[i]
+        if c.op == "factorial" {
+            let a = Decimal.parse(c.a)?
+            let got = a.factorial()?.to_str()
+            assert got == c.want
+            checked += 1
+        }
+        i += 1
+    }
+    assert checked > 0
+}
+
+test "factorial rejects domain and overflow" {
+    let r1 = try { Decimal.parse("-1")?.factorial()? }
+    match r1 {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Domain,
+    }
+    let r2 = try { Decimal.parse("0.5")?.factorial()? }
+    match r2 {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Domain,
+    }
+    let limit = "${MAX_FACTORIAL}"
+    let ok = Decimal.parse(limit)?
+    assert ok.factorial()?.to_str().starts_with("40238726007709377354370243392300398571937486421071")
+    let over_text = "${MAX_FACTORIAL + 1}"
+    let r3 = try { Decimal.parse(over_text)?.factorial()? }
+    match r3 {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Overflow,
+    }
+    assert Decimal.parse("0")?.factorial()?.to_str() == "1"
+    let r4 = try { Decimal.parse("1e100000")?.factorial()? }
+    match r4 {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Overflow,
+    }
+    let r5 = try { Decimal.parse("-1e100000")?.factorial()? }
+    match r5 {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Domain,
+    }
+}

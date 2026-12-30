@@ -3,19 +3,21 @@
 Calculadora científica de alta precisão (decimal, 50 dígitos) baseada no
 SpeedCrunch, escrita em [Blood](https://blood-lang.org/) 0.0.26.
 
-> **Status:** experimento em andamento (pacotes em 0.2.0), sem compatibilidade
+> **Status:** experimento em andamento (pacotes em 0.x), sem compatibilidade
 > garantida. O objetivo é testar a linguagem Blood usando a calculadora como
 > carga real — não é paridade de produto com o SpeedCrunch (ADR-0003).
 
 ## O que já funciona
 
 - `calc.number` — `Decimal` em Blood puro (dígitos base 10, `Vec<u8>`), parse,
-  formatação, arredondamento half-even a 50 dígitos, `+ - * / %`, resto exato e
-  comparado contra 213 vetores de oráculo (Python 3.14.10 `decimal`).
+  formatação, arredondamento half-even a 50 dígitos, `+ - * / %`, resto exato,
+  `sqrt` por Newton com guarda e fatorial inteiro limitado (0..1000), comparado
+  contra 313 vetores de oráculo (Python 3.14.10 `decimal`).
 - `calc.expr` — lexer + parser descendente recursivo (precedência, parênteses,
   unário, `^` à direita, identificadores e chamadas) com erro tipado e posição.
-- `calc.eval` — avaliador sobre `Environment`, `+ - * / % ^`, variáveis e erro
-  tipado (`DivByZero`, `UnknownVariable`, `ExponentNotInteger`, etc.).
+- `calc.eval` — avaliador sobre `Environment`, `+ - * / % ^`, variáveis,
+  funções `sqrt`/`factorial` e erro tipado (`DivByZero`, `UnknownVariable`,
+  `ExponentNotInteger`, `Domain`, etc.).
 - `calc.session` — `Session`/`HistoryEntry` em JSON, gravação atômica `0600`
   em diretório `0700`, leitura com teto de 1 MiB e recusa de arquivo/pai
   frouxo ou symlink.

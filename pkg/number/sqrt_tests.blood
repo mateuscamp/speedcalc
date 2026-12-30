@@ -1,0 +1,46 @@
+namespace calc.number
+
+test "oracle: sqrt matches decimal oracle" {
+    let cases = oracle_cases()
+    let checked: u64 = 0
+    let i: u64 = 0
+    while i < cases.len() {
+        let c = cases[i]
+        if c.op == "sqrt" {
+            let a = Decimal.parse(c.a)?
+            let got = a.sqrt()?.to_str()
+            assert got == c.want
+            checked += 1
+        }
+        i += 1
+    }
+    assert checked > 0
+}
+
+test "sqrt rejects negative with Domain" {
+    let neg = Decimal.parse("-1")?
+    let r = try { neg.sqrt()? }
+    match r {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Domain,
+    }
+    assert Decimal.parse("0")?.sqrt()?.to_str() == "0"
+    assert Decimal.parse("-0")?.sqrt()?.to_str() == "0"
+}
+
+test "sqrt handles MAX_EXP boundaries" {
+    assert Decimal.parse("1e100000")?.sqrt()?.to_str() == "1e50000"
+    assert Decimal.parse("1e-100000")?.sqrt()?.to_str() == "1e-50000"
+}
+
+test "sqrt works with 250-digit input" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("1.")
+    let i: u64 = 0
+    while i < 249 {
+        b.push_str("2")
+        i += 1
+    }
+    let d = Decimal.parse_prec(b.to_str()?, 250)?
+    assert d.sqrt()?.to_str() == "1.1055415967851332830383109122235622279756961818631"
+}
