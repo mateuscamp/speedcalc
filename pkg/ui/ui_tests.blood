@@ -1,53 +1,299 @@
 namespace calc.ui
 
 test "enter evaluates expression and appends history" {
-    let app = tui.TestApp.new<Msg>(40u16, 8u16)
-    let state = State.new()
-    let _ = app.draw { mut v => draw(mut state, mut v) }
-    let events = app.feed_bytes(b"1+2*3\r")
-    for ev in events {
-        let _ = on_key(mut state, ev)
+    provide { std.sys.Host } {
+        let app = tui.TestApp.new<Msg>(40u16, 8u16)
+        let state = State.new()
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        let events = app.feed_bytes(b"1+2*3\r")
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.session.entries.len() == 1
+        assert state.session.entries[0].expression == "1+2*3"
+        assert state.session.entries[0].result == "7"
+        assert state.input.text() == ""
+        assert app.contains("1+2*3 = 7")
     }
-    let _ = app.draw { mut v => draw(mut state, mut v) }
-    assert state.entries.len() == 1
-    assert state.entries[0] == "1+2*3 = 7"
-    assert state.input.text() == ""
-    assert app.contains("1+2*3 = 7")
 }
 
 test "invalid expression shows typed error and keeps input" {
-    let app = tui.TestApp.new<Msg>(60u16, 10u16)
-    let state = State.new()
-    let _ = app.draw { mut v => draw(mut state, mut v) }
-    let events = app.feed_bytes(b"1/0\r")
-    for ev in events {
-        let _ = on_key(mut state, ev)
+    provide { std.sys.Host } {
+        let app = tui.TestApp.new<Msg>(60u16, 10u16)
+        let state = State.new()
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        let events = app.feed_bytes(b"1/0\r")
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.session.entries.len() == 0
+        assert state.error == "divisão por zero"
+        assert state.input.text() == "1/0"
+        assert app.contains("divisão por zero")
     }
-    let _ = app.draw { mut v => draw(mut state, mut v) }
-    assert state.entries.len() == 0
-    assert state.error == "divisão por zero"
-    assert state.input.text() == "1/0"
-    assert app.contains("divisão por zero")
 }
 
 test "deep expression shows depth error (A-2)" {
-    let app = tui.TestApp.new<Msg>(80u16, 12u16)
-    let state = State.new()
-    let _ = app.draw { mut v => draw(mut state, mut v) }
-    let src = std.bytes.Bytes.new()
-    src.push_str("1")
-    let i: u64 = 0
-    while i < 300 {
-        src.push_str("+1")
-        i += 1
+    provide { std.sys.Host } {
+        let app = tui.TestApp.new<Msg>(80u16, 12u16)
+        let state = State.new()
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        let src = std.bytes.Bytes.new()
+        src.push_str("1")
+        let i: u64 = 0
+        while i < 300 {
+            src.push_str("+1")
+            i += 1
+        }
+        src.push_str("\r")
+        let events = app.feed_bytes(std.bytes.of_str(src.to_str()?))
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.session.entries.len() == 0
+        assert state.error == "expressão muito profunda"
+        assert app.contains("expressão muito profunda")
     }
-    src.push_str("\r")
-    let events = app.feed_bytes(std.bytes.of_str(src.to_str()?))
-    for ev in events {
-        let _ = on_key(mut state, ev)
+}
+
+test "open restores history from session file" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_load")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(t.path(), "session.json")
+        let want = calc.session.Session {
+            entries: [calc.session.HistoryEntry { expression: "1+2*3", result: "7" }],
+        }
+        calc.session.save(path, want)?
+        let app = tui.TestApp.new<Msg>(40u16, 8u16)
+        let state = State.open(path)
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.session.entries.len() == 1
+        assert state.error == ""
+        assert state.session_warning == ""
+        assert app.contains("1+2*3 = 7")
     }
-    let _ = app.draw { mut v => draw(mut state, mut v) }
-    assert state.entries.len() == 0
-    assert state.error == "expressão muito profunda"
-    assert app.contains("expressão muito profunda")
+}
+
+test "submitted expression is saved to session file" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_save")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(t.path(), "session.json")
+        let app = tui.TestApp.new<Msg>(40u16, 8u16)
+        let state = State.open(path)
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        let events = app.feed_bytes(b"1+2*3\r")
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        assert std.sys.Fs.exists(path)?
+        let saved = calc.session.load(path)?
+        assert saved.entries.len() == 1
+        assert saved.entries[0] == calc.session.HistoryEntry { expression: "1+2*3", result: "7" }
+        assert state.error == ""
+        assert state.session_warning == ""
+    }
+}
+
+test "submitted expression appends to restored session file" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_append")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(t.path(), "session.json")
+        let initial = calc.session.Session {
+            entries: [calc.session.HistoryEntry { expression: "1+2*3", result: "7" }],
+        }
+        calc.session.save(path, initial)?
+        let app = tui.TestApp.new<Msg>(40u16, 8u16)
+        let state = State.open(path)
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        let events = app.feed_bytes(b"2+2\r")
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        let saved = calc.session.load(path)?
+        assert saved.entries.len() == 2
+        assert saved.entries[0].expression == "1+2*3"
+        assert saved.entries[1].expression == "2+2"
+        assert saved.entries[1].result == "4"
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert app.contains("2+2 = 4")
+        assert app.contains("1+2*3 = 7")
+    }
+}
+
+test "open starts empty when session file is missing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_missing")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(t.path(), "missing.json")
+        let state = State.open(path)
+        assert state.session.entries.len() == 0
+        assert state.error == ""
+        assert state.session_warning == ""
+    }
+}
+
+test "open refuses loose session file and reports error" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_loose")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(t.path(), "session.json")
+        std.sys.write_text(path, "{}")?
+        let fd = std.sys.Fs.open(path, .ReadWrite)?
+        defer std.sys.close_quiet(move fd)
+        std.sys.set_file_mode(fd, 0o644u32)?
+        let app = tui.TestApp.new<Msg>(40u16, 8u16)
+        let state = State.open(path)
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.session.entries.len() == 0
+        assert state.session_path == ""
+        assert state.session_warning == "permissões da sessão inseguras"
+        assert app.contains("permissões da sessão inseguras")
+        let st = std.sys.Fs.lstat(path)?
+        assert (st.mode & 0o777u16) == 0o644u16
+    }
+}
+
+test "open reports invalid json and does not overwrite it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_bad_json")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(t.path(), "session.json")
+        std.sys.write_text(path, "not json")?
+        let fd = std.sys.Fs.open(path, .ReadWrite)?
+        defer std.sys.close_quiet(move fd)
+        std.sys.set_file_mode(fd, 0o600u32)?
+        let app = tui.TestApp.new<Msg>(40u16, 8u16)
+        let state = State.open(path)
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.session_path == ""
+        assert state.session_warning == "sessão inválida"
+        let events = app.feed_bytes(b"1+2\r")
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        assert state.session.entries.len() == 1
+        assert state.session_warning == "sessão inválida"
+        assert std.sys.Fs.read_text(path)? == "not json"
+    }
+}
+
+test "open reports invalid utf8 as invalid session" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_bad_utf8")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(t.path(), "session.json")
+        std.sys.Fs.write(path, [0xffu8, 0xfeu8])?
+        let fd = std.sys.Fs.open(path, .ReadWrite)?
+        defer std.sys.close_quiet(move fd)
+        std.sys.set_file_mode(fd, 0o600u32)?
+        let state = State.open(path)
+        assert state.session_path == ""
+        assert state.session_warning == "sessão inválida"
+    }
+}
+
+test "open refuses dangling symlink and does not replace it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_dangling")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let target = std.path.join(t.path(), "missing.json")
+        let link = std.path.join(t.path(), "link.json")
+        std.sys.Fs.symlink(target, link)?
+        let app = tui.TestApp.new<Msg>(40u16, 8u16)
+        let state = State.open(link)
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.session_path == ""
+        assert state.session_warning == "erro ao acessar a sessão"
+        let events = app.feed_bytes(b"1+2\r")
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        let st = std.sys.Fs.lstat(link)?
+        assert st.kind is .Symlink
+    }
+}
+
+test "open empty path reports invalid path" {
+    provide { std.sys.Host } {
+        let state = State.open("")
+        assert state.session_path == ""
+        assert state.session_warning == "caminho da sessão inválido"
+    }
+}
+
+test "open_default resolves session under XDG_DATA_HOME" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_xdg")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let env = std.sys.EnvMap.from([("XDG_DATA_HOME", t.path())])?
+        provide { std.sys.Env.Fixed(move env) } {
+            let state = State.open_default()
+            assert state.session_path == std.path.join(std.path.join(t.path(), "speedcalc"), "session.json")
+            assert state.error == ""
+            assert state.session_warning == ""
+        }
+    }
+}
+
+test "open_default reports invalid HOME and stays in memory" {
+    provide { std.sys.Host } {
+        let env = std.sys.EnvMap.from([("HOME", "rel-home")])?
+        provide { std.sys.Env.Fixed(move env) } {
+            let state = State.open_default()
+            assert state.session_path == ""
+            assert state.session_warning == "caminho da sessão inválido"
+        }
+    }
+}
+
+test "session save too large is shown without creating file" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_too_large")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let path = std.path.join(t.path(), "session.json")
+        let state = State.open(path)
+        let big = std.bytes.Bytes.new()
+        let i: u64 = 0
+        while i < 1_048_577 {
+            big.push_byte(120u8)
+            i += 1
+        }
+        state.session.entries.push(calc.session.HistoryEntry { expression: big.to_str()?, result: "" })
+        let app = tui.TestApp.new<Msg>(40u16, 8u16)
+        let events = app.feed_bytes(b"1+2\r")
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        assert state.session.entries.len() == 2
+        assert state.session_warning == "sessão grande demais"
+        assert !(std.sys.Fs.exists(path)?)
+    }
+}
+
+test "session save failure is shown and keeps history" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_ui_save_fail")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let dir = std.path.join(t.path(), "open")
+        std.sys.Fs.create_dir_mode(dir, 0o755u32)?
+        let path = std.path.join(dir, "session.json")
+        let app = tui.TestApp.new<Msg>(40u16, 8u16)
+        let state = State.open(path)
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        let events = app.feed_bytes(b"2+2\r")
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.session.entries.len() == 1
+        assert state.error == ""
+        assert state.session_warning == "permissões da sessão inseguras"
+        assert app.contains("permissões da sessão inseguras")
+    }
 }

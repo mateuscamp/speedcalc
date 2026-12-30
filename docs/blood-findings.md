@@ -53,3 +53,29 @@ Entry template:
   `pkg/ui` fica adiado até o Blood reconhecer headers do Nix store ou o projeto
   rodar num ambiente FHS.
 - **Issue/PR:** não reportado ainda.
+
+## BF-2 — `std.os` não expõe `umask` do processo e `calc.*` não pode declarar `extern service`
+
+- **Versão:** Blood 0.0.26 (#9278c48e)
+- **Recurso:** `os.umask(0o077)` no ponto de entrada antes de criar arquivo
+  (seção Segurança do `AGENTS.md`; linha de permissões em
+  `docs/blood-coverage.md`).
+- **Repro mínimo:** `blood map --docs "std.os.*"` e `grep -rn umask std/` no
+  código do compilador: `umask` só aparece em comentários; os testes internos
+  da std declaram `priv extern service ... { fn umask(mask: u32) -> u32 = "umask"; }`.
+  `std.os.Libc` não tem `umask` nem `std.sys` expõe equivalente.
+- **Esperado:** função pública em `std.os`/`std.sys` para fixar o `umask` do
+  processo antes de qualquer criação de arquivo.
+- **Obtido:** não há API pública; declarar `extern service` em pacote `calc.*`
+  é proibido pela tabela de fronteiras da ADR-0001/ADR-0002 e reprovado por
+  `tools/check_architecture.sh`.
+- **Impacto:** o `os.umask(0o077)` literal no entrypoint não pode ser escrito
+  sem furar a regra de zero C/FFI; a proteção precisa vir dos modos
+  explícitos de cada criação.
+- **Contorno:** `calc.session.save` cria cada diretório ausente da cadeia
+  (ancestrais e folha) com `create_dir_mode` modo `0700` — sem `make_dir_all`
+  sujeito a `umask` — e o arquivo via `AtomicFile` modo `0600`; `load` recusa
+  arquivo/pai frouxo e symlink. A UI só cria arquivo por `calc.session.save`.
+  Coberto pelos testes de permissão de `session_tests.blood` (inclusive sob
+  `umask 0000`); falta o `umask` global de defesa em profundidade.
+- **Issue/PR:** não reportado ainda.

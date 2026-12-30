@@ -101,6 +101,8 @@ test "save creates missing ancestor dirs and private leaf (RC-3)" {
         let leaf = std.path.join(std.path.join(t.path(), "a"), "b")
         let file = std.path.join(leaf, "session.json")
         save(file, Session { entries: [] })?
+        let ast = std.sys.Fs.lstat(std.path.join(t.path(), "a"))?
+        assert (ast.mode & 0o777u16) == 0o700u16
         let dst = std.sys.Fs.lstat(leaf)?
         assert (dst.mode & 0o777u16) == 0o700u16
         let fst = std.sys.Fs.lstat(file)?
@@ -229,6 +231,47 @@ priv fn write_private(path: str, text: str) -> () needs { std.sys.Fs } fails { s
     let fd = std.sys.Fs.open(path, .ReadWrite)?
     defer std.sys.close_quiet(move fd)
     std.sys.set_file_mode(fd, FILE_MODE)?
+}
+
+test "load_or_empty returns empty session when file is missing" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_missing")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let file = std.path.join(t.path(), "missing.json")
+        match try { load_or_empty(file)? } {
+            .Ok(s) => assert s.entries.len() == 0,
+            .Err(_) => assert false,
+        }
+        assert !(std.sys.Fs.exists(file)?)
+    }
+}
+
+test "load_or_empty loads an existing session" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_existing")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let file = std.path.join(t.path(), "session.json")
+        let want = Session {
+            entries: [HistoryEntry { expression: "1+2*3", result: "7" }],
+        }
+        save(file, want)?
+        let got = load_or_empty(file)?
+        assert got == want
+    }
+}
+
+test "load_or_empty refuses dangling symlink (RC-3)" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("speedcalc_dangling")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let target = std.path.join(t.path(), "missing.json")
+        let link = std.path.join(t.path(), "link.json")
+        std.sys.Fs.symlink(target, link)?
+        match try { load_or_empty(link)? } {
+            .Ok(_) => assert false,
+            .Err(e) => assert e is Error.Io { .. },
+        }
+    }
 }
 
 test "load refuses symlink as file and as parent dir (A-1)" {

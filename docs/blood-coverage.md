@@ -14,7 +14,7 @@ Toolchain: Blood 0.0.26 (`blood guide list` para os tópicos).
 | `needs`/`fails`/`provide` (efeitos e camadas de teste) | `calc.number`/`expr`/`eval` (`fails`/`?`), `calc.ui.main` (`provide` TUI), `calc.session` (`needs { Fs, Env }` + testes `provide { Host, Env.Fixed }`) | `session_tests.blood` (permissões, `default_file`) + erros tipados | coberto (`MemFs` na linha de TempDir) |
 | `caps` e manifesto de pacote/workspace | `workspace.blood`, `pkg/*/package.blood` | `tools/check_architecture.sh` no `make check` | coberto |
 | Ownership: `view`, `move`, `mut` no call site, `defer`/`errdefer` | `pkg/number`, `pkg/session` (`move f`, `defer close_quiet/close`) | suíte | coberto |
-| Persistência atômica e permissões (`AtomicFile`, `Fs.lstat`/`stat_fd`/`open(NoFollow)`/`read_regular_bounded_fd`/`create_dir_mode`/`make_dir_all`; `set_file_mode` em `write_private`) | `pkg/session/session.blood` | `session_tests.blood` (14 testes) | coberto |
+| Persistência atômica e permissões (`AtomicFile`, `Fs.lstat`/`stat_fd`/`open(NoFollow)`/`read_regular_bounded_fd`/`create_dir_mode`; `set_file_mode` em `write_private` dos testes) | `pkg/session/session.blood` | `session_tests.blood` (17 testes) | coberto |
 | `std.sys.Env.var_non_empty`/`home_dir`, `std.path.parent`/`join`, XDG | `default_file` em `pkg/session/session.blood` | `default_file honors...` em `session_tests.blood` | coberto |
 | Campos `priv` em `struct` público (encapsulamento) | `Decimal` em `pkg/number/decimal.blood` | acessores em `decimal_tests.blood` (`is_integer`, `integer_abs_bounded`) | coberto |
 | Tipos lineares | `Decimal`/buffers, se aplicável | teste de liberação | planejado |
@@ -25,7 +25,7 @@ Toolchain: Blood 0.0.26 (`blood guide list` para os tópicos).
 | `std.json` encode/decode (`@derive(std.Json)`) | `Session`/`HistoryEntry` em `pkg/session/session.blood` | round-trip e JSON inválido em `session_tests.blood` | coberto |
 | `std.r#test.TempDir`/`MemFs`, seeds e fuzz (`blood test --fuzz`) | `TempDir` em `calc.session` | `session_tests.blood` (permissões) | parcial (`MemFs`/fuzz pendentes) |
 | `pkg/verify` (property, shrinking, replay) | invariantes de `Decimal` e parser | `make check` | planejado |
-| `pkg/tui` (`tui.View`, `TextInputState`, `tui.TestApp`) + teste headless | `calc.ui` | `ui_tests.blood` (FT) | coberto (janela nativa `pkg/ui` adiada por BF-1) |
+| `pkg/tui` (`tui.View`, `TextInputState`, `tui.TestApp`) + teste headless | `calc.ui` | `ui_tests.blood` (16 testes, FT) | coberto (janela nativa `pkg/ui` adiada por BF-1) |
 | `blood bench` e `@budget`/contadores de alocação | `calc.number` (+, *, /, sqrt) | `make check`/CI | planejado |
 | Diagnósticos: `blood check`, `lint`, `map`, `show`, `profile` | relatório de cada fatia | revisão | planejado |
 | Mensagens de erro do compilador (legibilidade do diagnóstico) | diário de atrito | revisão | planejado |
@@ -36,6 +36,33 @@ entram se um objetivo específico os pedir em ADR novo.
 
 ## Notas de execução
 
+- **Fatia 7 — `calc.session` ↔ `calc.ui` e BF-2 (2026-12-30):**
+  `calc.session` 0.2.0 ganhou `load_or_empty` (ausente = sessão vazia;
+  symlink pendente vai para `load` e falha `Io`); `save` cria cada diretório
+  ausente da cadeia com `create_dir_mode` 0700 (substitui `make_dir_all`
+  sujeito a umask) e mantém arquivo 0600 via `AtomicFile`. BF-2 registrado em
+  `docs/blood-findings.md`: Blood 0.0.26 não expõe `umask` público e `calc.*`
+  não pode `extern service`, então modos explícitos por criação + recusa em
+  `load` são o contorno; AGENTS atualizado. `calc.ui` 0.2.0 (`caps [.Fs,.Env]`,
+  dep `calc.session`): `State` guarda `Session`/`session_path`/`session_warning`;
+  `State.open`/`open_default` restauram do disco (ausente = vazia; erro de load
+  limpa o path e fica só em memória, sem sobrescrever o arquivo); `submit` grava
+  a cada Enter e mostra falha sem perder o histórico; `main` usa `open_default`
+  (XDG/HOME). Testes: 58→74 (session 17, ui 16; number 23, expr 9, eval 9).
+  Tempos medidos (1 linha mudada): `blood check` 35 ms; `blood test` 593 ms.
+  `umask 0000` + `blood test calc.session`: 17/17; smoke PTY com
+  `XDG_DATA_HOME` temporário: `1+2*3` → `1+2*3 = 7`, `session.json` 0600 em
+  dir 0700, reabertura exibiu o histórico. Correções das revisões: `RC-1/RE-5`
+  (teste de ausente sem `catch` que engolia falha), `RC-2/RE-1/A-3` (load que
+  falha não sobrescreve o arquivo no próximo Enter; `session_warning`
+  separado), `RC-3` (symlink pendente recusado), `RC-4` (FTs de JSON inválido,
+  UTF-8 inválido, symlink pendente, append em sessão existente e TooLarge),
+  `RC-5` (checklist `set_file_mode`), `RE-6` (`State.open("")` com aviso),
+  `A-2` (ancestrais privados 0700 em `create_private_chain`). Aceitos como
+  dívida declarada: `RE-2` (save síncrono O(n) por Enter e sem teto de
+  entradas em memória; fatia de desempenho/bench), `RE-3` (TOCTOU de
+  `lstat`/`exists` + load sem lock entre instâncias), `RE-4` (arquivo >1 MiB
+  em `load` vira `Error.Io` em vez de `TooLarge`; mensagem na UI é genérica).
 - **Fatia 6 — `calc.session` + `RE-3` + fumaça TUI (2026-12-30):**
   `pkg/session` (`calc.session` 0.1.0, `caps: [.Fs, .Env]`): `Session`/
   `HistoryEntry` com `@derive(Eq, Show, std.Json)`, `save` atômico via
