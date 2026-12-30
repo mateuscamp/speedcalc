@@ -1,6 +1,6 @@
 BLOOD ?= blood
 
-.PHONY: check check-selftest test lint arch selftest secrets gate hooks
+.PHONY: check check-selftest test lint arch selftest secrets gate hooks bench
 
 check:
 	$(BLOOD) check
@@ -28,6 +28,9 @@ secrets:
 
 gate:
 	sh tools/gate.sh
+
+bench:
+	$(BLOOD) bench
 
 hooks:
 	git config core.hooksPath .githooks
