@@ -78,27 +78,27 @@ pub fn Decimal.negated(d: Decimal) -> Decimal {
     Decimal { neg: !d.neg, digits: d.digits.clone(), exp: d.exp }
 }
 
-pub fn Decimal.add(a: Decimal, b: Decimal) -> Decimal {
-    add_prec(a, b, DEFAULT_PREC)
+pub fn Decimal.add(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
+    add_prec(a, b, DEFAULT_PREC)?
 }
 
-pub fn Decimal.sub(a: Decimal, b: Decimal) -> Decimal {
-    add_prec(a, b.negated(), DEFAULT_PREC)
+pub fn Decimal.sub(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
+    add_prec(a, b.negated(), DEFAULT_PREC)?
 }
 
-priv fn add_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal {
+priv fn add_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal fails { CalcError } {
     if a.is_zero() {
-        return b.round_prec(prec)
+        return b.round_prec(prec)?
     }
     if b.is_zero() {
-        return a.round_prec(prec)
+        return a.round_prec(prec)?
     }
     let e = std.num.min(a.exp, b.exp)
     let da = pad_right(a.digits, (a.exp - e).to_u64())
     let db = pad_right(b.digits, (b.exp - e).to_u64())
     if a.neg == b.neg {
         let out = add_digits(da, db)
-        return (Decimal { neg: a.neg, digits: out, exp: e }).normalize().round_prec(prec)
+        return (Decimal { neg: a.neg, digits: out, exp: e }).normalize().round_prec(prec)?
     }
     let c = cmp_mag(da, db)
     if c == 0 {
@@ -106,10 +106,10 @@ priv fn add_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal {
     }
     if c > 0 {
         let out = sub_digits(da, db)
-        return (Decimal { neg: a.neg, digits: out, exp: e }).normalize().round_prec(prec)
+        return (Decimal { neg: a.neg, digits: out, exp: e }).normalize().round_prec(prec)?
     }
     let out = sub_digits(db, da)
-    (Decimal { neg: b.neg, digits: out, exp: e }).normalize().round_prec(prec)
+    (Decimal { neg: b.neg, digits: out, exp: e }).normalize().round_prec(prec)?
 }
 
 priv fn mul_digits(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
@@ -155,17 +155,17 @@ priv fn carry_base10(acc: Vec<u32>) -> Vec<u8> {
     lsd
 }
 
-pub fn Decimal.mul(a: Decimal, b: Decimal) -> Decimal {
-    mul_prec(a, b, DEFAULT_PREC)
+pub fn Decimal.mul(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
+    mul_prec(a, b, DEFAULT_PREC)?
 }
 
-priv fn mul_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal {
+priv fn mul_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal fails { CalcError } {
     if a.is_zero() || b.is_zero() {
         return Decimal.zero()
     }
     let digits = mul_digits(a.digits, b.digits)
     let exp = a.exp + b.exp
-    (Decimal { neg: a.neg != b.neg, digits, exp }).normalize().round_prec(prec)
+    (Decimal { neg: a.neg != b.neg, digits, exp }).normalize().round_prec(prec)?
 }
 
 priv fn append_digit(rem: Vec<u8>, next: u8) -> Vec<u8> {
@@ -215,7 +215,7 @@ pub fn Decimal.rem(a: Decimal, b: Decimal) -> Decimal fails { CalcError } {
     if rdigits.len() == 0 {
         return Decimal.zero()
     }
-    (Decimal { neg: a.neg, digits: rdigits, exp: e }).normalize()
+    ensure_exp((Decimal { neg: a.neg, digits: rdigits, exp: e }).normalize())?
 }
 
 priv fn long_divide(a: Decimal, bdig: Vec<u8>, p: u64) -> (Vec<u8>, u64, bool) {
@@ -282,7 +282,7 @@ priv fn div_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal fails { CalcError
     let base_exp = a.digits.len().to_i64() - k0.to_i64() - l.to_i64() + 1 + a.exp - b.exp
     let neg = a.neg != b.neg
     if l <= p {
-        return (Decimal { neg, digits: out, exp: base_exp }).normalize()
+        return ensure_exp((Decimal { neg, digits: out, exp: base_exp }).normalize())?
     }
     let up = should_round_up(out[p], sticky, out[p - 1])
     let digits = out
@@ -290,5 +290,5 @@ priv fn div_prec(a: Decimal, b: Decimal, prec: u64) -> Decimal fails { CalcError
     if up {
         digits = inc_digits(digits)
     }
-    (Decimal { neg, digits, exp: base_exp + 1 }).normalize()
+    ensure_exp((Decimal { neg, digits, exp: base_exp + 1 }).normalize())?
 }

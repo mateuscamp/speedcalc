@@ -25,8 +25,14 @@ namespace calc.expr
     at: u64,
 }
 
+pub const MAX_INPUT_BYTES: u64 = 8192
+pub const MAX_TOKENS: u64 = 4096
+
 @derive(Copy, Eq, Show) pub enum ParseErrorKind {
     Empty,
+    InputTooLong,
+    TooManyTokens,
+    NestingTooDeep,
     InvalidCharacter,
     InvalidNumber,
     UnexpectedToken,
@@ -106,7 +112,32 @@ priv fn single(kind: TokenKind, at: u64) -> Token {
     Token { kind, start: at, end: at, at }
 }
 
+priv fn check_token_budget(out: Vec<Token>, at: u64) -> () fails { ParseError } {
+    if out.len() >= MAX_TOKENS {
+        fail ParseError { at, kind: .TooManyTokens }
+    }
+}
+
+priv fn op_token(c: u8, at: u64) -> Token fails { ParseError } {
+    let kind = match c {
+        43u8 => TokenKind.Plus,
+        45u8 => TokenKind.Minus,
+        42u8 => TokenKind.Star,
+        47u8 => TokenKind.Slash,
+        37u8 => TokenKind.Percent,
+        94u8 => TokenKind.Caret,
+        40u8 => TokenKind.LParen,
+        41u8 => TokenKind.RParen,
+        44u8 => TokenKind.Comma,
+        _ => fail ParseError { at, kind: .InvalidCharacter },
+    }
+    single(kind, at)
+}
+
 priv fn tokenize(src: str) -> Vec<Token> fails { ParseError } {
+    if src.len() > MAX_INPUT_BYTES {
+        fail ParseError { at: MAX_INPUT_BYTES, kind: .InputTooLong }
+    }
     let out = Vec.new<Token>()
     let i: u64 = 0
     while i < src.len() {
@@ -114,27 +145,18 @@ priv fn tokenize(src: str) -> Vec<Token> fails { ParseError } {
         if is_space(c) {
             i += 1
         } else if is_digit(c) {
+            check_token_budget(out, i)?
             let end = scan_number(src, i)?
             out.push(Token { kind: .Number, start: i, end, at: i })
             i = end
         } else if is_ident_start(c) {
+            check_token_budget(out, i)?
             let end = scan_ident(src, i)
             out.push(Token { kind: .Ident, start: i, end, at: i })
             i = end
         } else {
-            let tok = match c {
-                43u8 => single(.Plus, i),
-                45u8 => single(.Minus, i),
-                42u8 => single(.Star, i),
-                47u8 => single(.Slash, i),
-                37u8 => single(.Percent, i),
-                94u8 => single(.Caret, i),
-                40u8 => single(.LParen, i),
-                41u8 => single(.RParen, i),
-                44u8 => single(.Comma, i),
-                _ => fail ParseError { at: i, kind: .InvalidCharacter },
-            }
-            out.push(tok)
+            check_token_budget(out, i)?
+            out.push(op_token(c, i)?)
             i += 1
         }
     }

@@ -1,6 +1,6 @@
 BLOOD ?= blood
 
-.PHONY: check test lint arch selftest secrets gate hooks
+.PHONY: check check-selftest test lint arch selftest secrets gate hooks
 
 check:
 	$(BLOOD) check
@@ -9,6 +9,9 @@ check:
 	sh tools/check_architecture.sh
 
 selftest:
+	sh tools/check_selftest.sh
+
+check-selftest:
 	sh tools/check_selftest.sh
 
 test:

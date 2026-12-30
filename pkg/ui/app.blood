@@ -30,6 +30,7 @@ priv fn error_message(e: calc.eval.Error) -> str {
         .Overflow => "fora do limite",
         .UnknownVariable { name } => "variável desconhecida: $name",
         .ExponentNotInteger => "expoente precisa ser inteiro",
+        .DepthExceeded => "expressão muito profunda",
         .Unsupported => "operação não suportada",
     }
 }

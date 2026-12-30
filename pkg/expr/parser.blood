@@ -7,9 +7,12 @@ namespace calc.expr
 //   power          := primary ('^' unary)?
 //   primary        := number | '(' additive ')'
 
+pub const MAX_DEPTH: u64 = 64
+
 priv struct Parser {
     tokens: Vec<Token>,
     pos: u64,
+    depth: u64,
 }
 
 priv fn Parser.peek(p: Parser) -> Token {
@@ -20,6 +23,18 @@ priv fn Parser.bump(mut p: Parser) -> Token {
     let t = p.tokens[p.pos]
     p.pos += 1
     t
+}
+
+priv fn Parser.enter(mut p: Parser) -> () fails { ParseError } {
+    p.depth += 1
+    if p.depth > MAX_DEPTH {
+        let t = p.peek()
+        fail ParseError { at: t.at, kind: .NestingTooDeep }
+    }
+}
+
+priv fn Parser.leave(mut p: Parser) {
+    p.depth -= 1
 }
 
 priv fn parse_call_args(src: str, mut p: Parser) -> Vec<Ast> fails { ParseError } {
@@ -58,13 +73,16 @@ priv fn parse_primary(src: str, mut p: Parser) -> Ast fails { ParseError } {
         let name = src[t.start..t.end].clone()
         if p.peek().kind == .LParen {
             let _ = p.bump()
+            p.enter()?
             let args = parse_call_args(src, mut p)?
+            p.leave()
             return Ast.Call { name, args }
         }
         return Ast.Variable { name }
     }
     if t.kind == .LParen {
         let _ = p.bump()
+        p.enter()?
         let inner = parse_additive(src, mut p)?
         let close = p.peek()
         if close.kind == .End {
@@ -74,6 +92,7 @@ priv fn parse_primary(src: str, mut p: Parser) -> Ast fails { ParseError } {
             fail ParseError { at: close.at, kind: .UnexpectedToken }
         }
         let _ = p.bump()
+        p.leave()
         return inner
     }
     if t.kind == .End {
@@ -87,7 +106,9 @@ priv fn parse_power(src: str, mut p: Parser) -> Ast fails { ParseError } {
     let t = p.peek()
     if t.kind == .Caret {
         let _ = p.bump()
+        p.enter()?
         let exponent = parse_unary(src, mut p)?
+        p.leave()
         return Ast.Binary { op: BinOp.Pow, left: root, right: exponent }
     }
     root
@@ -97,12 +118,16 @@ priv fn parse_unary(src: str, mut p: Parser) -> Ast fails { ParseError } {
     let t = p.peek()
     if t.kind == .Minus {
         let _ = p.bump()
+        p.enter()?
         let inner = parse_unary(src, mut p)?
+        p.leave()
         return Ast.Unary { op: UnaryOp.Neg, inner }
     }
     if t.kind == .Plus {
         let _ = p.bump()
+        p.enter()?
         let inner = parse_unary(src, mut p)?
+        p.leave()
         return Ast.Unary { op: UnaryOp.Pos, inner }
     }
     parse_power(src, mut p)?
@@ -146,7 +171,7 @@ priv fn parse_additive(src: str, mut p: Parser) -> Ast fails { ParseError } {
 
 pub fn parse(source: str) -> Ast fails { ParseError } {
     let tokens = tokenize(source)?
-    let p = Parser { tokens, pos: 0 }
+    let p = Parser { tokens, pos: 0, depth: 0 }
     let first = p.peek()
     if first.kind == .End {
         fail ParseError { at: first.at, kind: .Empty }

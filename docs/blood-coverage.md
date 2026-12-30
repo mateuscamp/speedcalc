@@ -8,12 +8,13 @@ Toolchain: Blood 0.0.26 (`blood guide list` para os tópicos).
 
 | Recurso do Blood | Onde será exercitado | Teste | Status |
 |---|---|---|---|
-| Tipos explícitos, `let` mutável, inferência local | `pkg/number/decimal.blood`, `arith.blood` | `decimal_tests.blood` (9 testes) | coberto |
+| Tipos explícitos, `let` mutável, inferência local | `pkg/number/decimal.blood`, `arith.blood` | `decimal_tests.blood` (17 testes) | coberto |
 | `struct`/`enum` + `@derive(Copy, Eq, Show)` + `match` exaustivo | `Decimal`/`CalcError`, AST/`ParseError`, `match` sobre AST e operadores em `calc.eval` | `decimal_tests.blood`, `expr_tests.blood`, `eval_tests.blood` | coberto |
 | `Option`/`Result`, `?`, `??`, `try`/`catch`, `fail` tipado | `calc.number` e `calc.expr` (`ParseError` tipado com posição) | testes de `DivByZero`, `Malformed`, `Overflow`, erros de parse e `Option` em `error_of` | coberto |
 | `needs`/`fails`/`provide` (efeitos e camadas de teste) | `calc.number`/`expr`/`eval` (`fails`/`?`), `calc.ui.main` (`provide` do host TUI); `calc.session` (Fs) e `MemFs` pendentes | erros tipados nos 3 pacotes; `provide` só compila no main | parcial |
 | `caps` e manifesto de pacote/workspace | `workspace.blood`, `pkg/*/package.blood` | `tools/check_architecture.sh` no `make check` | coberto |
 | Ownership: `view`, `move`, `mut` no call site, `defer`/`errdefer` | `pkg/number` (`mut` em `Bytes`, parâmetros read, retornos owned) | suíte | parcial (falta `move`/`defer`) |
+| Campos `priv` em `struct` público (encapsulamento) | `Decimal` em `pkg/number/decimal.blood` | acessores em `decimal_tests.blood` (`is_integer`, `integer_abs_bounded`) | coberto |
 | Tipos lineares | `Decimal`/buffers, se aplicável | teste de liberação | planejado |
 | Generics e traits (`T: Ord`, `impl`, operadores via `Eq`/`Ord`) | `Decimal`, comparação, formatação | vetores + propriedades | planejado |
 | Closures e callbacks (`fn` vs closure) | `calc.ui` (closures em `tui.run` e captura mutável no `TestApp.draw`), `pkg/verify` | `ui_tests.blood` (FT); property ainda não | parcial |
@@ -33,6 +34,23 @@ entram se um objetivo específico os pedir em ADR novo.
 
 ## Notas de execução
 
+- **Fatia 5 — correção dos achados da revisão (2026-12-30):** `RC-1/2/3`,
+  `RE-1/2/5/6/7` corrigidos com testes de regressão (23→35 testes; depois
+  A-2 fechou lacunas: 38 testes no total — number 17, expr 9, eval 9, UI 3).
+  Tempos medidos (1 linha de comentário mudada): `blood check` 40 ms;
+  `blood test` 344 ms. Limites:
+  `MAX_INPUT_BYTES = 8192`, `MAX_TOKENS = 4096`, `MAX_DEPTH = 64` (agora em
+  `parser.blood`), `MAX_EVAL_DEPTH = 256`; `Decimal` com campos `priv` e
+  acessores (`is_integer`, `is_negative`, `integer_abs_bounded` com guarda
+  contra overflow de i64); `ensure_exp` no parse pós-normalize, `round_prec`,
+  `add/sub/mul/div/rem`; `to_str` científico acima de `MAX_FORMAT_CHARS = 4096`;
+  `MAX_EXP` único consumido pelo avaliador; FT de erro na UI. `RE-3` (gap de
+  expoente em `add`/`rem`) segue como dívida declarada. Revisão de código do
+  diff: apenas `RC-1` de regra (linha de campo `priv` na checklist) — corrigido.
+  Revisão de engenharia: `RE-1` (overflow de `integer_abs_bounded` perto de
+  `i64::MAX`, inalcançável pelo app) e `RE-2` (testes de overflow em
+  `div`/`rem`) — corrigidos com teste de fronteira e mutação. Vermelho na base
+  (`4f66f60`, cópia descartável): 5 testes de regressão falharam na asserção.
 - **Fatia 4 — `pkg/ui` (`calc.ui`, 2026-12-30, com BF-1):** a primeira tentativa
   foi a janela nativa `pkg/ui` (fontes `ui`/`ui.app` oficiais via `blood pkg
   add`); o `blood check` passou, mas `blood test`/`blood build` falharam no

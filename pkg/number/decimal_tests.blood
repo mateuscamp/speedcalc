@@ -71,7 +71,7 @@ test "oracle: add rounds half-even to 50 digits" {
         if c.op == "add" {
             let a = Decimal.parse(c.a)?
             let b = Decimal.parse(c.b)?
-            let got = a.add(b).to_str()
+            let got = a.add(b)?.to_str()
             assert got == c.want
             checked += 1
         }
@@ -107,7 +107,7 @@ test "oracle: mul rounds half-even to 50 digits" {
         if c.op == "mul" {
             let a = Decimal.parse(c.a)?
             let b = Decimal.parse(c.b)?
-            let got = a.mul(b).to_str()
+            let got = a.mul(b)?.to_str()
             assert got == c.want
             checked += 1
         }
@@ -125,11 +125,106 @@ test "oracle: sub rounds half-even to 50 digits" {
         if c.op == "sub" {
             let a = Decimal.parse(c.a)?
             let b = Decimal.parse(c.b)?
-            let got = a.sub(b).to_str()
+            let got = a.sub(b)?.to_str()
             assert got == c.want
             checked += 1
         }
         i += 1
     }
     assert checked > 0
+}
+
+test "parse rejects exponent pushed past MAX_EXP by normalize (RC-2)" {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(49u8)
+    let i: u64 = 0
+    while i < 100_001 {
+        b.push_byte(48u8)
+        i += 1
+    }
+    let text = b.to_str()?
+    let r = try { Decimal.parse(text)? }
+    match r {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Overflow,
+    }
+}
+
+test "to_str caps plain output with scientific notation" {
+    let big = Decimal.parse("1e100000")?
+    assert big.to_str() == "1e100000"
+    let mid = Decimal.parse("2.5e5000")?
+    assert mid.to_str() == "2.5e5000"
+    let small = Decimal.parse("1e-5000")?
+    assert small.to_str() == "1e-5000"
+}
+
+test "integer accessors expose safe integer facts" {
+    assert Decimal.parse("12.5")?.is_integer() == false
+    assert Decimal.parse("1200")?.is_integer() == true
+    assert Decimal.parse("1200")?.integer_abs_bounded(100_000) == .Some(1200)
+    assert Decimal.parse("1e100000")?.integer_abs_bounded(calc.number.MAX_EXP) == .None
+    assert Decimal.parse("-3")?.is_negative()
+}
+
+test "add and mul reject exponent overflow" {
+    let a = Decimal.parse("9e100000")?
+    let b = Decimal.parse("1e100000")?
+    let r1 = try { a.add(b)? }
+    let r2 = try { a.mul(a)? }
+    match r1 {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Overflow,
+    }
+    match r2 {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Overflow,
+    }
+}
+
+test "integer_abs_bounded rejects i64 boundary without overflow (RE-1)" {
+    let max: i64 = 9_223_372_036_854_775_807
+    assert Decimal.parse("9223372036854775807")?.integer_abs_bounded(max) == .Some(max)
+    assert Decimal.parse("9223372036854775808")?.integer_abs_bounded(max) == .None
+    assert Decimal.parse("1")?.integer_abs_bounded(-1) == .None
+}
+
+test "div and rem reject exponent overflow (RE-2)" {
+    let a = Decimal.parse("1e100000")?
+    let b = Decimal.parse("1e-100000")?
+    let r1 = try { a.div(b)? }
+    let c = Decimal.parse("135e100000")?
+    let d = Decimal.parse("25e100000")?
+    let r2 = try { c.rem(d)? }
+    match r1 {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Overflow,
+    }
+    match r2 {
+        .Ok(_) => assert false,
+        .Err(e) => assert e == CalcError.Overflow,
+    }
+}
+
+test "to_str switches to scientific exactly past MAX_FORMAT_CHARS" {
+    let plain = Decimal.parse("1e4095")?
+    assert plain.to_str().len() == 4096
+    let sci = Decimal.parse("1e4096")?
+    assert sci.to_str() == "1e4096"
+    let neg = Decimal.parse("-1e4096")?
+    assert neg.to_str() == "-1e4096"
+}
+
+test "parse_prec clamps precision to MAX_DIGITS (A-2)" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("1.")
+    let i: u64 = 0
+    while i < 300 {
+        b.push_str("2")
+        i += 1
+    }
+    let text = b.to_str()?
+    let d = Decimal.parse_prec(text, 500)?
+    assert d.to_str().len() == 251
+    assert Decimal.parse_prec(text, calc.number.MAX_DIGITS)?.to_str() == d.to_str()
 }

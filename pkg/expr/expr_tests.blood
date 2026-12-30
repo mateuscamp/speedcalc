@@ -137,3 +137,77 @@ test "power is right associative and accepts unary exponent" {
     }
     assert got2 == want2
 }
+
+priv fn parse_kind(source: str) -> Option<ParseErrorKind> {
+    match error_of(source) {
+        .Some(e) => .Some(e.kind),
+        .None => .None,
+    }
+}
+
+test "parser limits input bytes, tokens and nesting depth (RC-3)" {
+    let big = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < 8193 {
+        big.push_byte(49u8)
+        i += 1
+    }
+    assert parse_kind(big.to_str()?) == .Some(ParseErrorKind.InputTooLong)
+
+    let many = std.bytes.Bytes.new()
+    many.push_str("1")
+    let j: u64 = 0
+    while j < 3000 {
+        many.push_str("+1")
+        j += 1
+    }
+    assert parse_kind(many.to_str()?) == .Some(ParseErrorKind.TooManyTokens)
+
+    let parens = std.bytes.Bytes.new()
+    let k: u64 = 0
+    while k < 70 {
+        parens.push_str("(")
+        k += 1
+    }
+    parens.push_str("1")
+    let k2: u64 = 0
+    while k2 < 70 {
+        parens.push_str(")")
+        k2 += 1
+    }
+    assert parse_kind(parens.to_str()?) == .Some(ParseErrorKind.NestingTooDeep)
+
+    let unary = std.bytes.Bytes.new()
+    let m: u64 = 0
+    while m < 80 {
+        unary.push_str("-")
+        m += 1
+    }
+    unary.push_str("1")
+    assert parse_kind(unary.to_str()?) == .Some(ParseErrorKind.NestingTooDeep)
+}
+
+test "parser depth limit covers calls and power chains (A-2)" {
+    let calls = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < 70 {
+        calls.push_str("f(")
+        i += 1
+    }
+    calls.push_str("1")
+    let j: u64 = 0
+    while j < 70 {
+        calls.push_str(")")
+        j += 1
+    }
+    assert parse_kind(calls.to_str()?) == .Some(ParseErrorKind.NestingTooDeep)
+
+    let powers = std.bytes.Bytes.new()
+    powers.push_str("2")
+    let k: u64 = 0
+    while k < 70 {
+        powers.push_str("^2")
+        k += 1
+    }
+    assert parse_kind(powers.to_str()?) == .Some(ParseErrorKind.NestingTooDeep)
+}
