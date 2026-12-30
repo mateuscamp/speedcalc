@@ -1,0 +1,78 @@
+namespace calc.number
+
+// Benchmarks públicas descobertas por `blood bench` (ADR-0003/Fatia 10):
+// operações do Decimal com misturas de 23-29 dígitos por operando para
+// alinhamento/guarda. Falha de parse/operação aborta em vez de virar zero.
+
+priv fn bench_parse(text: str) -> Decimal {
+    match try { Decimal.parse(text)? } {
+        .Ok(d) => d,
+        .Err(_) => {
+            assert false
+            Decimal.zero()
+        }
+    }
+}
+
+pub fn bench_add(mut b: std.perf.Bencher) -> u64 {
+    let a = bench_parse("12345678901234567890.123456789")
+    let c = bench_parse("98765432109876543210.987654321")
+    let acc = a.clone()
+    while b.step() {
+        match try { a.add(c)? } {
+            .Ok(r) => acc = r,
+            .Err(_) => assert false,
+        }
+    }
+    acc.digits.len()
+}
+
+pub fn bench_mul(mut b: std.perf.Bencher) -> u64 {
+    let a = bench_parse("1.2345678901234567890123456789")
+    let c = bench_parse("9.8765432109876543210987654321")
+    let acc = a.clone()
+    while b.step() {
+        match try { a.mul(c)? } {
+            .Ok(r) => acc = r,
+            .Err(_) => assert false,
+        }
+    }
+    acc.digits.len()
+}
+
+pub fn bench_div(mut b: std.perf.Bencher) -> u64 {
+    let a = bench_parse("1234567890123456789012345")
+    let c = bench_parse("7.000000000000000000000001")
+    let acc = a.clone()
+    while b.step() {
+        match try { a.div(c)? } {
+            .Ok(r) => acc = r,
+            .Err(_) => assert false,
+        }
+    }
+    acc.digits.len()
+}
+
+pub fn bench_sqrt(mut b: std.perf.Bencher) -> u64 {
+    let a = bench_parse("2")
+    let acc = a.clone()
+    while b.step() {
+        match try { a.sqrt()? } {
+            .Ok(r) => acc = r,
+            .Err(_) => assert false,
+        }
+    }
+    acc.digits.len()
+}
+
+pub fn bench_factorial(mut b: std.perf.Bencher) -> u64 {
+    let a = bench_parse("100")
+    let acc = a.clone()
+    while b.step() {
+        match try { a.factorial()? } {
+            .Ok(r) => acc = r,
+            .Err(_) => assert false,
+        }
+    }
+    acc.to_str().len()
+}

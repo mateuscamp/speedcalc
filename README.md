@@ -33,6 +33,7 @@ make hooks           # ativa .githooks (pre-commit/pre-push)
 make check           # blood check + blood test + blood lint + arquitetura
 make check-selftest  # falsifica as fitness functions em cópia descartável
 make gate            # portão obrigatório antes de commit/push/PR
+make bench           # benchmarks bench_* de calc.number (+ add mul div sqrt factorial)
 blood run calc.ui.main
 ```
 

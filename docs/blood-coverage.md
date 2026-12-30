@@ -27,7 +27,7 @@ Toolchain: Blood 0.0.26 (`blood guide list` para os tópicos).
 | `std.r#test.TempDir`/`MemFs`, seeds e fuzz (`blood test --fuzz`) | `TempDir` em `calc.session` | `session_tests.blood` (permissões) | parcial (`MemFs`/fuzz pendentes) |
 | `pkg/verify` (property, shrinking, replay) | invariantes de `Decimal` (`parse`/`to_str`, comutatividade, cancelamento, `sqrt(x*x)`, recorrência do fatorial) e parser (espaços/parenteses) | `property_tests.blood` (6 em number + 1 em expr) | coberto |
 | `pkg/tui` (`tui.View`, `TextInputState`, `tui.TestApp`) + teste headless | `calc.ui` | `ui_tests.blood` (18 testes, FT) | coberto (janela nativa `pkg/ui` adiada por BF-1) |
-| `blood bench` e `@budget`/contadores de alocação | `calc.number` (+, *, /, sqrt) | `make check`/CI | planejado |
+| `blood bench` e `@budget`/contadores de alocação | `calc.number` (`bench.blood`: add/mul/div/sqrt/factorial; `bench_tests.blood`: `@budget` e `heap_allocs`/`heap_bytes`/`buffer_copies`) | `bench_tests.blood` no `make check`; `blood bench` via `make bench` | coberto |
 | Diagnósticos: `blood check`, `lint`, `map`, `show`, `profile` | relatório de cada fatia | revisão | planejado |
 | Mensagens de erro do compilador (legibilidade do diagnóstico) | diário de atrito | revisão | planejado |
 
@@ -37,6 +37,37 @@ entram se um objetivo específico os pedir em ADR novo.
 
 ## Notas de execução
 
+- **Fatia 10 — `blood bench`, `@budget` e contadores (`calc.number` 0.2.2, 2026-12-30):**
+  `pkg/number/bench.blood` com 5 benchmarks públicos descobertos por
+  `blood bench`: `bench_add` (29+29 dígitos alinhados), `bench_mul` (29+29 =
+  58 dígitos arredondando), `bench_div` (25/25 dígitos), `bench_sqrt`
+  (`sqrt(2)`, 1 dígito) e `bench_factorial` (`100!`, 3 dígitos); parse e
+  operação falham por `assert`, sem fallback silencioso por `??`. Baseline
+  medido com `blood bench` (-O3; 3 warmups, 15 samples, batch ~5 ms por
+  padrão): medianas ~68–73 ns add, ~309–316 ns mul, ~7,6–7,8 µs div,
+  ~7,3 µs factorial, ~1,06–1,08 ms sqrt por iteração (variação entre
+  execuções; é o custo end-to-end da operação pública, incluindo
+  alocação/liberação do resultado e temporários, não só dígitos); `bench`
+  total ~1,8 s.
+  `pkg/number/bench_tests.blood`: wrapper `@budget(max_heap_allocs: 0,
+  max_buffer_copies: 0)` num acessor zero-alocação (`Decimal.digits.len`),
+  wrapper `@budget(max_heap_allocs: 32, max_buffer_copies: 8)` em
+  multiplicação (caminho positivo apertado: baseline medido 14 allocs / 3
+  copies para `parse`+`parse`+`mul`+`to_str`; ~2× de folga), e teste que
+  isola `mul` (parse antes dos snapshots) e exige
+  `std.perf.heap_allocs`/`heap_bytes`/`buffer_copies` estritamente maiores
+  (caracterização do custo atual; ajustar se uma otimização zerar alocação).
+  `Makefile` ganhou alvo `make bench`; README documenta.
+  Testes: 92→95 (number 38 = 35 + 3; expr 10, eval 12, session 17, ui 18).
+  Tempos medidos (após mudança em `bench.blood`): `blood check` 20 ms;
+  `blood test` 451 ms com cache quente (~1,1 s sem cache). Mutações em cópia
+  descartável: wrapper de orçamento zero com `d.to_str().len()` trap
+  `heap_budget_exceeded` em `budget allows zero-alloc accessor` (o `@budget`
+  tem dentes); trocar `while b.step()` por `while false` em `bench_add` fez
+  `blood bench` reportar 0.00 ns com exit 0 — registrado como BF-3; por isso
+  `make bench` não é fitness function sozinho e as medianas > 0 foram
+  conferidas manualmente na entrega (comando/resultado no gate; não roda no
+  `make gate`).
 - **Fatia 9 — `pkg/verify`: property tests no núcleo (2026-12-30):**
   `verify` (oficial da toolchain; `package.lock`) adicionado como `test_deps` de
   `calc.number` e `calc.expr`; versões patch `0.2.1`/`0.1.1`.

@@ -79,3 +79,29 @@ Entry template:
   Coberto pelos testes de permissão de `session_tests.blood` (inclusive sob
   `umask 0000`); falta o `umask` global de defesa em profundidade.
 - **Issue/PR:** não reportado ainda.
+
+## BF-3 — `blood bench` aceita benchmark que nunca chama `step()` e reporta 0 ns
+
+- **Versão:** Blood 0.0.26 (#9278c48e)
+- **Recurso:** `blood bench` / `std.perf.Bencher.step` (linha de `blood bench`,
+  `docs/blood-coverage.md`).
+- **Repro mínimo:** em cópia descartável, trocar `while b.step()` por
+  `while false` em `pkg/number/bench.blood::bench_add` e rodar
+  `blood bench -k bench_add`: sai 0 e imprime `calc.number.bench_add 0.00 0.00
+  1.9 MiB` (`bench: 1 benchmark (-O3)`).
+- **Esperado:** `blood bench` recusar/falhar um benchmark cujo loop não executou
+  nenhuma iteração, em vez de publicar 0 ns como medição.
+- **Obtido:** exit 0, `median ns/iter = 0.00` e `p95 = 0.00` para o benchmark
+  mutado; os demais `bench_*` mostram valores > 0.
+- **Impacto:** um benchmark com `step()` removido/errado passa despercebido
+  como "infinitamente rápido"; `make bench` não serve de fitness function
+  sozinho.
+- **Contorno:** `pkg/number/bench_tests.blood` cobre `@budget`/contadores; a
+  entrega rodou `make bench` manualmente e conferiu medianas > 0 (não é gate
+  automático — `make gate` não executa `blood bench`). O corpo dos `bench_*`
+  chama `b.step()` no laço; nenhum contorno de código no produto.
+- **Risco aceito:** não há fitness function automática para loop vazio nem
+  parsing da tabela do `blood bench` (benchmark de tempo ruidoso em CI); a
+  guarda é revisão manual + conferência das medianas > 0 na entrega. Se um
+  refactor tirar `b.step()`, `make check` segue verde.
+- **Issue/PR:** não reportado ainda.
