@@ -32,6 +32,50 @@ test "evaluation errors are typed" {
     assert eval_error("1e999999") == .Some(Error.Overflow)
 }
 
+test "evaluates sqrt and factorial builtins" {
+    assert eval_text("sqrt(9)") == .Some("3")
+    assert eval_text("sqrt(2)*sqrt(2)") == .Some("1.9999999999999999999999999999999999999999999999999")
+    assert eval_text("factorial(5)") == .Some("120")
+    assert eval_text("factorial(0)") == .Some("1")
+    assert eval_text("sqrt(factorial(4))") == .Some("4.8989794855663561963945681494117827839318949613133")
+}
+
+test "function errors are typed" {
+    assert eval_error("sqrt(-1)") == .Some(Error.Domain)
+    assert eval_error("factorial(-1)") == .Some(Error.Domain)
+    assert eval_error("factorial(0.5)") == .Some(Error.Domain)
+    assert eval_error("factorial(1001)") == .Some(Error.Overflow)
+    assert eval_error("sqrt()") == .Some(Error.Unsupported)
+    assert eval_error("factorial()") == .Some(Error.Unsupported)
+    assert eval_error("sqrt(1,2)") == .Some(Error.Unsupported)
+    assert eval_error("foo(1)") == .Some(Error.Unsupported)
+}
+
+test "call budget limits hostile expressions (RE-1)" {
+    assert eval_text(call_chain(16)) == .Some("16")
+    assert eval_error(call_chain(17)) == .Some(Error.TooManyCalls)
+}
+
+priv fn call_chain(n: u64) -> str {
+    let b = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < n {
+        if i > 0 {
+            b.push_str("+")
+        }
+        b.push_str("factorial(0)")
+        i += 1
+    }
+    b.to_str() ?? ""
+}
+
+priv fn eval_text(source: str) -> Option<str> {
+    match try { evaluate(source)? } {
+        .Ok(v) => .Some(v.to_str()),
+        .Err(_) => .None,
+    }
+}
+
 priv fn eval_error(source: str) -> Option<Error> {
     let r = try { evaluate(source)? }
     match r {

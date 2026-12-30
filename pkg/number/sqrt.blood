@@ -1,0 +1,44 @@
+namespace calc.number
+
+// ADR-0002 Fase 1: sqrt decimal por Newton com 90 digitos de guarda
+// (precisao de trabalho 140) e arredondamento half-even a 50 no fim.
+// Contrato: erro <= 1 ulp no ultimo digito.
+
+priv const SQRT_WORK_PREC: u64 = 140
+
+pub fn Decimal.sqrt(d: Decimal) -> Decimal fails { CalcError } {
+    if d.is_negative() {
+        fail .Domain
+    }
+    if d.is_zero() {
+        return Decimal.zero()
+    }
+    let two = small_decimal(2u8)
+    let x = sqrt_seed(d)
+    let i: u64 = 0
+    while i < 12 {
+        x = sqrt_step(d, x, two)?
+        i += 1
+    }
+    x.round_prec(DEFAULT_PREC)?
+}
+
+priv fn small_decimal(digit: u8) -> Decimal {
+    let digits = Vec.with_capacity<u8>(1)
+    digits.push(digit)
+    Decimal { neg: false, digits: digits, exp: 0 }
+}
+
+priv fn sqrt_seed(d: Decimal) -> Decimal {
+    let top = d.exp + d.digits.len().to_i64() - 1
+    let half = std.i64.div_floor(top + 1, 2)
+    let digits = Vec.with_capacity<u8>(1)
+    digits.push(1u8)
+    Decimal { neg: false, digits: digits, exp: half }
+}
+
+priv fn sqrt_step(d: Decimal, x: Decimal, two: Decimal) -> Decimal fails { CalcError } {
+    let q = div_prec(d, x, SQRT_WORK_PREC)?
+    let sum = add_prec(x, q, SQRT_WORK_PREC)?
+    div_prec(sum, two, SQRT_WORK_PREC)?
+}

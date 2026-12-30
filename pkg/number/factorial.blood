@@ -1,0 +1,46 @@
+namespace calc.number
+
+// ADR-0002 Fase 1: fatorial inteiro limitado. Calcula em digitos exatos e
+// arredonda half-even a 50 digitos no fim; entrada fora do dominio/limite falha.
+
+pub const MAX_FACTORIAL: u64 = 1000
+
+pub fn Decimal.factorial(d: Decimal) -> Decimal fails { CalcError } {
+    if d.is_negative() || !d.is_integer() {
+        fail .Domain
+    }
+    let n = match d.integer_abs_bounded(MAX_FACTORIAL.to_i64()) {
+        .Some(v) => v.to_u64(),
+        .None => fail .Overflow,
+    }
+    let lsd = Vec.with_capacity<u8>(1)
+    lsd.push(1u8)
+    let k: u64 = 2
+    while k <= n {
+        mul_small_lsd(mut lsd, k)
+        k += 1
+    }
+    let digits = Vec.with_capacity<u8>(lsd.len())
+    let r = lsd.len()
+    while r > 0 {
+        r -= 1
+        digits.push(lsd[r])
+    }
+    let exact = Decimal { neg: false, digits: digits, exp: 0 }
+    exact.normalize().round_prec(DEFAULT_PREC)?
+}
+
+priv fn mul_small_lsd(mut lsd: Vec<u8>, factor: u64) {
+    let carry: u64 = 0
+    let i: u64 = 0
+    while i < lsd.len() {
+        let v = lsd[i].to_u64() * factor + carry
+        lsd[i] = (v % 10u64).to_u8()
+        carry = v / 10u64
+        i += 1
+    }
+    while carry > 0 {
+        lsd.push((carry % 10u64).to_u8())
+        carry = carry / 10u64
+    }
+}

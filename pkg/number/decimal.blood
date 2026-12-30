@@ -5,7 +5,7 @@ namespace calc.number
 // Precisão padrão: 50 dígitos significativos, arredondamento half-even.
 // Invariantes protegidos: campos priv (RE-6) e exp sempre em [-MAX_EXP, MAX_EXP].
 
-@derive(Copy, Eq, Show) pub enum CalcError { Malformed, DivByZero, Overflow }
+@derive(Copy, Eq, Show) pub enum CalcError { Malformed, DivByZero, Overflow, Domain }
 
 pub const DEFAULT_PREC: u64 = 50
 pub const MAX_EXP: i64 = 100_000

@@ -1,6 +1,6 @@
 Package {
     name: "calc.ui"
-    version: "0.2.0"
+    version: "0.3.0"
     entry: "calc.ui.main"
     ffi: Ffi {}
     caps: [.Fs, .Env]

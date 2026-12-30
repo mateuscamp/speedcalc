@@ -252,6 +252,58 @@ test "open_default reports invalid HOME and stays in memory" {
     }
 }
 
+test "sqrt and factorial work in UI and domain error is shown" {
+    provide { std.sys.Host } {
+        let app = tui.TestApp.new<Msg>(60u16, 10u16)
+        let state = State.new()
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        let events = app.feed_bytes(b"factorial(5)\r")
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        let events2 = app.feed_bytes(b"sqrt(9)\r")
+        for ev in events2 {
+            let _ = on_key(mut state, ev)
+        }
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.session.entries.len() == 2
+        assert state.session.entries[0].result == "120"
+        assert state.session.entries[1].result == "3"
+        assert app.contains("sqrt(9) = 3")
+        let events3 = app.feed_bytes(b"sqrt(-1)\r")
+        for ev in events3 {
+            let _ = on_key(mut state, ev)
+        }
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.error == "fora do domínio"
+        assert app.contains("fora do domínio")
+    }
+}
+
+test "too many calls shows error in UI" {
+    provide { std.sys.Host } {
+        let app = tui.TestApp.new<Msg>(80u16, 12u16)
+        let state = State.new()
+        let b = std.bytes.Bytes.new()
+        let i: u64 = 0
+        while i < 17 {
+            if i > 0 {
+                b.push_str("+")
+            }
+            b.push_str("factorial(0)")
+            i += 1
+        }
+        b.push_str("\r")
+        let events = app.feed_bytes(std.bytes.of_str(b.to_str()?))
+        for ev in events {
+            let _ = on_key(mut state, ev)
+        }
+        let _ = app.draw { mut v => draw(mut state, mut v) }
+        assert state.error == "muitas chamadas na expressão"
+        assert app.contains("muitas chamadas na expressão")
+    }
+}
+
 test "session save too large is shown without creating file" {
     provide { std.sys.Host } {
         let t = std.r#test.TempDir.with_prefix("speedcalc_ui_too_large")?
