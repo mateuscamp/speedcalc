@@ -1,1 +1,7 @@
 * text=auto eol=lf
+# Fora da barra de linguagens do GitHub (Linguist): ferramentas de build/teste e
+# oráculo não representam o produto, que é escrito em Blood (.blood ainda sem
+# suporte no Linguist; ver PR github-linguist/linguist#8427).
+/tools/** linguist-vendored
+/.githooks/** linguist-vendored
+/pkg/number/oracle/** linguist-vendored
