@@ -83,14 +83,14 @@ priv fn parse_primary(src: str, mut p: Parser) -> Ast fails { ParseError } {
 }
 
 priv fn parse_power(src: str, mut p: Parser) -> Ast fails { ParseError } {
-    let base = parse_primary(src, mut p)?
+    let root = parse_primary(src, mut p)?
     let t = p.peek()
     if t.kind == .Caret {
         let _ = p.bump()
         let exponent = parse_unary(src, mut p)?
-        return Ast.Binary { op: BinOp.Pow, left: base, right: exponent }
+        return Ast.Binary { op: BinOp.Pow, left: root, right: exponent }
     }
-    base
+    root
 }
 
 priv fn parse_unary(src: str, mut p: Parser) -> Ast fails { ParseError } {

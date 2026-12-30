@@ -1,0 +1,17 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  governanca:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Arquitetura, selftest das fitness functions e segredos
+        run: |
+          sh tools/check_architecture.sh
+          sh tools/check_selftest.sh
+          sh tools/check_secrets.sh

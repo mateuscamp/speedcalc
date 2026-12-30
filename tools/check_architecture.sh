@@ -1,6 +1,7 @@
 #!/usr/bin/env sh
-# Fitness functions de fronteira, caps, ausência de FFI e legibilidade (ADR-0001,
-# ADR-0002, ADR-0003). Falha nomeando o arquivo, o valor encontrado e o ADR.
+# Fitness functions de fronteira, caps, ausência de FFI/C escrito e
+# legibilidade (ADR-0001/ADR-0002/ADR-0003). Falha nomeando o arquivo, o valor
+# encontrado e o ADR. Testado por tools/check_selftest.sh.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -12,11 +13,16 @@ fail() {
     status=1
 }
 
-# Arestas permitidas por ADR-0001 (pacote:dependência).
+known_pkg() {
+    case "$1" in
+        calc.number|calc.expr|calc.eval|calc.session|calc.ui) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# Arestas permitidas por ADR-0001 (pacote:dependência); sem curinga.
 dep_allowed() {
     case "$1:$2" in
-        calc.number:*) ;;
-        calc.expr:*) ;;
         calc.eval:calc.expr|calc.eval:calc.number) ;;
         calc.session:calc.eval) ;;
         calc.ui:calc.eval|calc.ui:calc.session|calc.ui:tui|calc.ui:terminal|calc.ui:ui.tokens|calc.ui:ui|calc.ui:ui.app) ;;
@@ -35,6 +41,10 @@ for manifest in pkg/*/package.blood; do
     pkg=$(manifest_pkg_name "$manifest")
     if [ -z "$pkg" ]; then
         fail "$manifest: sem Package { name: ... } (ADR-0001)"
+        continue
+    fi
+    if ! known_pkg "$pkg"; then
+        fail "$manifest: pacote $pkg nao previsto no ADR-0001"
         continue
     fi
     flat=$(tr '\n' ' ' < "$manifest")
@@ -68,8 +78,22 @@ for manifest in pkg/*/package.blood; do
         fail "$manifest: $pkg declara Net/Process, proibido (ADR-0001)"
     fi
 
-    # FFI/C: so pkg/ui pode ter allow_ffi, e so na cadeia oficial
-    # tui/terminal/ui/ui.app; nenhum pacote calc.* escreve C (BF-1/ADR-0002).
+    # FFI: so calc.ui pode declarar ffi: Ffi {} (vazio, sem C/símbolos), e
+    # allow_ffi so nas deps oficiais tui/terminal/ui/ui.app (BF-1/ADR-0002).
+    if printf '%s' "$flat" | grep -q 'ffi:'; then
+        if [ "$pkg" != "calc.ui" ]; then
+            fail "$manifest: $pkg declara ffi no manifesto; so calc.ui com Ffi {} (ADR-0002)"
+        else
+            if ! printf '%s' "$flat" |
+                grep -Eq 'ffi:[[:space:]]*Ffi[[:space:]]*\{[[:space:]]*\}'; then
+                fail "$manifest: calc.ui ffi precisa ser exatamente Ffi {} (ADR-0002)"
+            fi
+            if printf '%s' "$flat" |
+                grep -Eq 'c_sources|symbols:|include_dirs|c_flags|ld_flags|lib_dirs|frameworks'; then
+                fail "$manifest: calc.ui declara C/simbolos no ffi; proibido (ADR-0002)"
+            fi
+        fi
+    fi
     if printf '%s' "$flat" | grep -q 'allow_ffi'; then
         if [ "$pkg" != "calc.ui" ]; then
             fail "$manifest: $pkg declara allow_ffi; so calc.ui na cadeia oficial (ADR-0002)"
@@ -85,7 +109,7 @@ for manifest in pkg/*/package.blood; do
 done
 
 for src in $(find pkg -name '*.blood' -type f ! -name 'package.blood' | sort); do
-    # Sem C/FFI escrevendo no codigo Blood do workspace.
+    # Sem C/FFI escrito no código Blood do workspace.
     if grep -En 'extern[[:space:]]+service|allow_ffi|@export|@c_fn' "$src" >/dev/null 2>&1; then
         fail "$src: FFI/C em codigo calc.*, proibido (ADR-0002)"
     fi
@@ -128,20 +152,20 @@ for src in $(find pkg -name '*.blood' -type f ! -name 'package.blood' | sort); d
         status=1
     fi
 
-    # Nomes proibidos em declaracoes publicas.
+    # Nomes proibidos em declaracoes (pub e priv) de funcao/struct/enum/const.
     bad_names=$(awk '
         BEGIN {
             split("data info handler manager helper utils process service base common", f, " ")
             for (i in f) forbidden[f[i]] = 1
         }
-        /^[[:space:]]*pub[[:space:]]+(fn|struct|enum|const)[[:space:]]+/ {
+        /^[[:space:]]*(pub[[:space:]]+|priv[[:space:]]+)?(fn|struct|enum|const)[[:space:]]+/ {
             name = $0
-            sub(/^[[:space:]]*pub[[:space:]]+(fn|struct|enum|const)[[:space:]]+/, "", name)
+            sub(/^[[:space:]]*(pub[[:space:]]+|priv[[:space:]]+)?(fn|struct|enum|const)[[:space:]]+/, "", name)
             sub(/[^A-Za-z0-9_.].*/, "", name)
             n = split(name, parts, ".")
             last = tolower(parts[n])
             if (last in forbidden) {
-                printf "%s:%d: nome publico proibido `%s` (%s; ADR-0001)\n", FILENAME, NR, name, last
+                printf "%s:%d: nome proibido `%s` (%s; ADR-0001)\n", FILENAME, NR, name, last
             }
         }
     ' "$src")

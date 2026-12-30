@@ -106,7 +106,7 @@ priv fn integer_exponent(e: calc.number.Decimal) -> i64 fails { Error } {
     }
 }
 
-priv fn power(base: calc.number.Decimal, exp: calc.number.Decimal) -> calc.number.Decimal fails { Error } {
+priv fn power(operand: calc.number.Decimal, exp: calc.number.Decimal) -> calc.number.Decimal fails { Error } {
     let n = integer_exponent(exp)?
     if n == 0 {
         return number_of("1")?
@@ -114,7 +114,7 @@ priv fn power(base: calc.number.Decimal, exp: calc.number.Decimal) -> calc.numbe
     let negative = n < 0
     let mag: u64 = if negative { (-n).to_u64() } else { n.to_u64() }
     let result = number_of("1")?
-    let b = base.clone()
+    let b = operand.clone()
     let k = mag
     while k > 0 {
         if k % 2 == 1 {

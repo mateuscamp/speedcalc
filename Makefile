@@ -1,12 +1,15 @@
 BLOOD ?= blood
 
-.PHONY: check test lint arch
+.PHONY: check test lint arch selftest secrets gate hooks
 
 check:
 	$(BLOOD) check
 	$(BLOOD) test
 	$(BLOOD) lint
 	sh tools/check_architecture.sh
+
+selftest:
+	sh tools/check_selftest.sh
 
 test:
 	$(BLOOD) test
@@ -16,3 +19,12 @@ lint:
 
 arch:
 	sh tools/check_architecture.sh
+
+secrets:
+	sh tools/check_secrets.sh
+
+gate:
+	sh tools/gate.sh
+
+hooks:
+	git config core.hooksPath .githooks

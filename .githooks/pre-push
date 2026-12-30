@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# Gate de entrega: roda antes de cada push (veja AGENTS.md).
+set -eu
+ROOT=$(git rev-parse --show-toplevel)
+exec sh "$ROOT/tools/gate.sh"
